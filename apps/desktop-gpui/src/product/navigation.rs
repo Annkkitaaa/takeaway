@@ -203,6 +203,17 @@ pub const PAGES: &[Page] = &[
         &[],
     ),
     page_entry(
+        "todo",
+        "Workspace",
+        "Ticket",
+        "product/CheckmarkCircle02Icon.svg",
+        &[
+            "GitHub",
+            "Apple Reminders",
+            "Send action items to Reminders",
+        ],
+    ),
+    page_entry(
         "imports",
         "Data",
         "Imports",
@@ -247,9 +258,6 @@ pub fn opens_workspace(page: Page) -> bool {
 }
 
 pub fn page(id: &str) -> Page {
-    if id == "todo" {
-        return page_entry("todo", "Workspace", "Todo", "", &[]);
-    }
     let id = match id {
         "data" => "imports",
         "personalization" => "dictionary",
