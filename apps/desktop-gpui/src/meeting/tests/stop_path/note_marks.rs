@@ -30,10 +30,14 @@ fn two_tildes() -> String {
 }
 
 async fn write(fixture: &Fixture, session: &SessionId, body: &str) {
+    write_as(fixture, session, "prosemirror_json", body).await;
+}
+
+async fn write_as(fixture: &Fixture, session: &SessionId, format: &str, body: &str) {
     let saved = fixture
         .sql(
-            "UPDATE session_documents SET body_format = 'prosemirror_json', body = ? WHERE session_id = ? AND kind = 'note' RETURNING id",
-            vec![json!(body), json!(session)],
+            "UPDATE session_documents SET body_format = ?, body = ? WHERE session_id = ? AND kind = 'note' RETURNING id",
+            vec![json!(format), json!(body), json!(session)],
         )
         .await;
     assert_eq!(saved.len(), 1);
@@ -49,6 +53,13 @@ async fn meeting() -> (Fixture, NetworkFixture, SessionId) {
     fixture.setting("spoken_languages", json!("[\"en\"]")).await;
     fixture
         .setting("ai_provider:stt:deepgram", json!({"base_url": server.url}))
+        .await;
+    fixture
+        .setting("current_llm_provider", json!("custom"))
+        .await;
+    fixture.setting("current_llm_model", json!("fixture")).await;
+    fixture
+        .setting("ai_provider:llm:custom", json!({"base_url": server.url}))
         .await;
     let session = fixture
         .runtime
@@ -117,6 +128,12 @@ async fn assert_transcribed(fixture: &Fixture, server: &NetworkFixture, session:
     )
     .await
     .unwrap();
+    let transcript = transcript(fixture, session).await;
+    assert!(transcript.contains("recovered"), "{transcript:?}");
+}
+
+/// The fixture says "recovered" only for recorded audio, never for live words.
+async fn transcript(fixture: &Fixture, session: &SessionId) -> String {
     let rows = fixture
         .sql(
             "SELECT words_json FROM transcripts WHERE session_id = ? AND deleted_at IS NULL",
@@ -124,8 +141,27 @@ async fn assert_transcribed(fixture: &Fixture, server: &NetworkFixture, session:
         )
         .await;
     assert_eq!(rows.len(), 1, "{rows:?}");
-    let transcript = rows[0]["words_json"].as_str().unwrap();
-    assert!(transcript.contains("recovered"), "{transcript:?}");
+    rows[0]["words_json"].as_str().unwrap().to_owned()
+}
+
+/// Writes the clean notes, over the saved ones if there are any.
+async fn write_clean_notes(
+    fixture: &Fixture,
+    server: &NetworkFixture,
+    session: &SessionId,
+) -> desktop_runtime::Result<Arc<str>> {
+    let (saved, context) = crate::meeting::context::load(&fixture.runtime, session.clone())
+        .await?
+        .summary
+        .unwrap();
+    let views = fixture
+        .providers(&server.url)
+        .ai_services(Arc::new(|_| false))?;
+    let written = views
+        .ai
+        .summarize(saved, context, CancellationToken::new(), Arc::new(|_| {}))
+        .await?;
+    Ok(written.body)
 }
 
 async fn assert_in_clean_notes(fixture: &Fixture, session: &SessionId, words: &[&str]) {
@@ -156,6 +192,11 @@ async fn audio_is_transcribed(body: String) {
     let (fixture, server, session) = meeting().await;
     let capture = record(&fixture, &server, &session).await;
     write(&fixture, &session, &body).await;
+    let early = transcript(&fixture, &session).await;
+    assert!(
+        !early.contains("recovered"),
+        "sent before the word was struck out"
+    );
     stop(capture).await;
     assert_transcribed(&fixture, &server, &session).await;
     fixture.close().await;
@@ -246,6 +287,74 @@ async fn other_marks_and_blocks_never_stop_a_meeting() {
         stop(capture).await;
         assert_transcribed(&fixture, &server, &session).await;
         assert_in_clean_notes(&fixture, &session, &words).await;
+        fixture.close().await;
+    }
+}
+
+/// The AI can strike a word out by itself. The next clean notes read the saved ones first.
+#[tokio::test]
+async fn clean_notes_are_written_again_over_a_struck_out_word() {
+    let (fixture, server, session) = meeting().await;
+    let saved = crate::meeting::ai::summary_document("Ship on ~~Friday~~ Monday").unwrap();
+    assert!(saved.to_string().contains("strike"), "{saved}");
+    fixture
+        .sql(
+            "INSERT INTO session_documents (id, session_id, kind, body_format, body) VALUES ('clean', ?, 'summary', 'prosemirror_json', ?)",
+            vec![json!(session), json!(saved.to_string())],
+        )
+        .await;
+    let written = write_clean_notes(&fixture, &server, &session)
+        .await
+        .expect("the clean notes were not written again");
+    assert!(written.contains("fixture résumé"), "{written}");
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_meeting_leaves_the_note_exactly_as_it_was() {
+    let _lock = CAPTURE_TEST_LOCK.lock().await;
+    // The spaces show a note that was only read, never written back.
+    let struck = struck().replace("\"type\":", "\"type\" : ");
+    let mut deep = json!({"type": "paragraph", "content": [{"type": "text", "text": "Friday"}]});
+    for _ in 0..40 {
+        deep = json!({"type": "bulletList", "content": [{"type": "listItem", "content": [deep]}]});
+    }
+    let deep = json!({"type": "doc", "content": [deep]}).to_string();
+    let cut_off = struck[..struck.len() / 2].to_owned();
+    for (kind, format, body, opens) in [
+        ("struck out", "prosemirror_json", struck, true),
+        ("40 lists deep", "prosemirror_json", deep, false),
+        ("cut off", "prosemirror_json", cut_off, false),
+        ("only spaces", "prosemirror_json", "   ".to_owned(), false),
+        (
+            "unknown format",
+            "fixture",
+            "Ship on Friday".to_owned(),
+            false,
+        ),
+    ] {
+        println!("{kind}");
+        let (fixture, server, session) = meeting().await;
+        write_as(&fixture, &session, format, &body).await;
+        let capture = record(&fixture, &server, &session).await;
+        stop(capture).await;
+        assert_transcribed(&fixture, &server, &session).await;
+        let written = write_clean_notes(&fixture, &server, &session).await;
+        if opens {
+            written.expect("the clean notes were not written");
+        }
+
+        let rows = fixture
+            .sql(
+                "SELECT body_format, body FROM session_documents WHERE session_id = ? AND kind = 'note' AND deleted_at IS NULL",
+                vec![json!(session)],
+            )
+            .await;
+        assert_eq!(rows, [json!({"body_format": format, "body": body})]);
+        match Document::parse(body.into()) {
+            Ok(_) => assert!(opens, "{kind} opens in the editor now"),
+            Err(error) => assert!(!opens && error.starts_with("Invalid JSON: "), "{error}"),
+        }
         fixture.close().await;
     }
 }
