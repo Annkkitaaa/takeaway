@@ -20,7 +20,7 @@ On-device speech models you download sit in a second folder.
 ~/Library/Caches/qwen3-speech-models
 ```
 
-Provider keys you add and your sign-in are kept in the keychain of your Mac.
+Provider keys, your sign-in and the Slack and Zapier links you connect sit in your Mac's keychain.
 
 You choose how long recordings stay. Open **Settings**, then **Meetings**, and set **Audio file retention**. The choices are **Don't save**, **1 day**, **3 days**, **1 week**, **1 month** and **Forever**.
 
@@ -44,6 +44,10 @@ That depends on how you transcribe and summarise. See [Models and keys](models.m
 - Error reports and usage data, only if you turn them on. They go to PostHog in the European Union.
 
 **The AI model keeps nothing.** Your notes are written by an AI model we run through trusted cloud providers. Every request asks for zero data retention, so your words are never stored by the provider or used to train any AI.
+
+**Slack and Zapier.** You can send a meeting's notes to Slack or Zapier. When you press Send, the meeting's title, with the clean notes and next steps you leave ticked, goes straight from your Mac to the link you connected. It doesn't pass through our servers. The transcript and recording are never sent this way. Slack or Zapier sees your internet address, and keeps what you send under its own terms.
+
+**Follow-up email.** An email follow-up opens a draft in your email app with the meeting's title, clean notes, next steps and the guests' email addresses. If the notes are too long for the draft, Takeaway copies them so you can paste them in. Takeaway never sends the email. You do.
 
 A lock hides a meeting from Takeaway's chat, search, CLI, MCP server and the assistants you connect. It doesn't encrypt the meeting. The meeting stays in Takeaway's folder on this Mac, where other programs that can read your files can open it.
 
