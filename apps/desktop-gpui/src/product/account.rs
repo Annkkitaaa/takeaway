@@ -275,6 +275,7 @@ pub fn track_opening<E: std::fmt::Display + Send + 'static>(
         .spawn(async move { open.await.map_err(|error| error.to_string()) });
     let timeout = cx.background_executor().timer(OPENING_TIMEOUT);
     cx.spawn(async move |cx| {
+        let mut late = None;
         let failed = match futures::future::select(open, timeout).await {
             futures::future::Either::Left((Err(error), _)) => {
                 tracing::warn!(%error, "checkout did not open");
@@ -283,7 +284,7 @@ pub fn track_opening<E: std::fmt::Display + Send + 'static>(
             futures::future::Either::Left((Ok(()), _)) => None,
             // The browser may still open; only the spinner gives up.
             futures::future::Either::Right((_, open)) => {
-                open.detach();
+                late = Some(open);
                 None
             }
         };
@@ -294,6 +295,12 @@ pub fn track_opening<E: std::fmt::Display + Send + 'static>(
                 on_error(error, cx);
             }
         });
+        // A late checkout replaces the watch of a return made meanwhile, so its message goes too.
+        if let Some(open) = late
+            && open.await.is_ok()
+        {
+            cx.update(|cx| set_plan_notice(None, cx));
+        }
     })
     .detach();
 }
