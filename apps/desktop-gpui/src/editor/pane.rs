@@ -646,7 +646,6 @@ impl EditorPane {
         }
     }
 
-    #[cfg(test)]
     pub fn set_spell_checker(&mut self, checker: Arc<dyn SpellChecker>, cx: &mut Context<Self>) {
         self.spell_checker = checker;
         self.invalidate_spellcheck();
