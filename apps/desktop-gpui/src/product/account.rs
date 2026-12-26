@@ -135,6 +135,11 @@ pub fn check_plan_again(cx: &mut App) {
 /// Coming back from checkout or the billing portal with the plan unchanged watches it again:
 /// the payment can reach the account after the person is already here.
 pub fn watch_plan_on_return(cx: &mut App) {
+    // Checkout is still opening, so nobody is back from it yet. A watch started here would be
+    // replaced by the opening's own and never clear the message.
+    if opening_plans(cx) {
+        return;
+    }
     let Some(account) = cx
         .try_global::<crate::application_services::PlatformAccount>()
         .filter(|account| account.awaiting_plan())

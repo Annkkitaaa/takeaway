@@ -714,6 +714,22 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_return_while_checkout_is_opening_leaves_no_message(cx: &mut gpui::TestAppContext) {
+        use crate::product::account::{plan_notice, track_opening, watch_plan_on_return};
+        let (account, _directory) = account(cx);
+        cx.update(|cx| cx.set_global(account.clone()));
+        let open = cx.background_executor.spawn(account.billing(true));
+        cx.run_until_parked();
+        futures::executor::block_on(open).unwrap();
+        // A second checkout on its way to the browser.
+        cx.update(|cx| {
+            track_opening(futures::future::pending::<Result<()>>(), cx, |_, _| {});
+            watch_plan_on_return(cx);
+        });
+        assert_eq!(cx.update(|cx| plan_notice(cx)), None);
+    }
+
+    #[gpui::test]
     fn every_checkout_button_sends_a_canceled_plan_still_running_to_the_portal(
         cx: &mut gpui::TestAppContext,
     ) {
