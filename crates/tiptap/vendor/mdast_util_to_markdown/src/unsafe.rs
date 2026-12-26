@@ -38,6 +38,25 @@ impl<'a> Unsafe<'a> {
         }
     }
 
+    /// JS equivalent: <https://github.com/syntax-tree/mdast-util-gfm-strikethrough/blob/main/lib/index.js>.
+    pub fn strikethrough() -> Self {
+        Self::new(
+            '~',
+            None,
+            None,
+            vec![ConstructName::Strikethrough],
+            vec![
+                ConstructName::Autolink,
+                ConstructName::DestinationLiteral,
+                ConstructName::DestinationRaw,
+                ConstructName::Reference,
+                ConstructName::TitleApostrophe,
+                ConstructName::TitleQuote,
+            ],
+            false,
+        )
+    }
+
     pub fn get_default_unsafe(options: &Options) -> Vec<Self> {
         let full_phrasing_spans = vec![
             ConstructName::Autolink,
@@ -310,14 +329,6 @@ impl<'a> Unsafe<'a> {
                 false,
             ),
             Self::new('~', None, None, vec![], vec![], true),
-            Self::new(
-                '~',
-                None,
-                None,
-                vec![ConstructName::Strikethrough],
-                full_phrasing_spans.clone(),
-                false,
-            ),
             Self::new(
                 '$',
                 None,

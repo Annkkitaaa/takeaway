@@ -332,6 +332,15 @@ async fn save_terms(runtime: &RuntimeHandle, terms: Vec<String>) -> Result<Vec<S
     Ok(added)
 }
 
+/// The Markdown to correct, or nothing for a summary with a struck-out word: saving it back through
+/// Markdown can lose a struck-out link or mix up its marks.
+fn correctable(body: &str, format: &str) -> String {
+    if serde_json::from_str(body).is_ok_and(|body| has_strike(&body)) {
+        return String::new();
+    }
+    markdown(body, format).unwrap_or_default()
+}
+
 fn has_strike(node: &Value) -> bool {
     let has = |key: &str, test: fn(&Value) -> bool| {
         node[key]
@@ -431,12 +440,7 @@ where
             {
                 continue;
             }
-            // Saving it back through Markdown can lose a struck-out link or mix up its marks.
-            if serde_json::from_str(&text(row, "body")).is_ok_and(|body| has_strike(&body)) {
-                continue;
-            }
-            let current =
-                markdown(&text(row, "body"), &text(row, "body_format")).unwrap_or_default();
+            let current = correctable(&text(row, "body"), &text(row, "body_format"));
             let (replaced, count) = replace_exact(&current, &old, &new);
             if count == 0 {
                 continue;

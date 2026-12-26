@@ -407,13 +407,15 @@ impl<'a> State<'a> {
 
     /// No JS equivalent.
     pub fn new(options: &'a Options) -> Self {
+        let mut r#unsafe = Unsafe::get_default_unsafe(options);
+        r#unsafe.push(Unsafe::strikethrough());
         State {
             bullet_current: None,
             bullet_last_used: None,
             index_stack: Vec::new(),
             options,
             stack: Vec::new(),
-            r#unsafe: Unsafe::get_default_unsafe(options),
+            r#unsafe,
         }
     }
 
