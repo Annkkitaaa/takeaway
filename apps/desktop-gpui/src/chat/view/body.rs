@@ -415,3 +415,73 @@ impl ChatView {
             })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use desktop_runtime::{Profile, RuntimeHandle};
+    use gpui::{Role, WeakEntity, size};
+
+    use super::*;
+    use crate::chat::{Entry, store::ChatMessage};
+
+    #[test]
+    fn the_error_the_reply_in_progress_and_go_to_recent_are_drawn() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let view_runtime = runtime.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            size(px(360.), px(240.)),
+            |_| {},
+            move |_, cx| {
+                let mut chat = ChatView::new(view_runtime, WeakEntity::new_invalid(), cx);
+                chat.mode = ChatMode::RightPanelOpen;
+                // Taller than the window, so there is somewhere to scroll back from.
+                chat.entries = (0..16)
+                    .map(|index| {
+                        Entry::new(ChatMessage {
+                            id: format!("m-{index}"),
+                            user: index % 2 == 0,
+                            parts: vec![Display::Text(format!("Message {index}"))],
+                            created_at: None,
+                            refs: Vec::new(),
+                            context_session: None,
+                        })
+                    })
+                    .collect();
+                chat.phase = Phase::Failed("The model is unavailable.".into());
+                chat
+            },
+        );
+        let tree = window.draw_tree();
+        tree.find(Role::Alert, "The model is unavailable.");
+        tree.find(Role::Button, "Retry");
+        assert!(tree.try_find(Role::Status, "Thinking...").is_none());
+        assert!(tree.try_find(Role::Button, "Go to recent").is_none());
+
+        window.update_view(|chat, _, cx| chat.preview_reply("", "", None, cx));
+        let tree = window.draw_tree();
+        tree.find(Role::Status, "Thinking...");
+        assert!(tree.try_find(Role::Button, "Retry").is_none());
+        let scrollable = || window.update_view(|chat, _, _| chat.scroll.handle().max_offset().y);
+        let with_thinking = scrollable();
+
+        // Streamed text has no node of its own in the tree, so the room it takes is the sign.
+        window.update_view(|chat, _, cx| chat.preview_reply("", "One\n\nTwo\n\nThree", None, cx));
+        let tree = window.draw_tree();
+        assert!(tree.try_find(Role::Status, "Thinking...").is_none());
+        assert!(scrollable() > with_thinking);
+
+        window.update_view(|chat, _, cx| {
+            chat.phase = Phase::Ready;
+            chat.clear_stream();
+            chat.scroll.scroll_to_top();
+            cx.notify();
+        });
+        window.draw_tree().find(Role::Button, "Go to recent");
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+}
