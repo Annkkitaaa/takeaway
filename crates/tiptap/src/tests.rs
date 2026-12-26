@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 
 fn to_md(json: serde_json::Value) -> String {
     let mdast = tiptap_json_to_mdast(&json);
@@ -953,6 +954,118 @@ fn test_strike_code_produces_only_code_mark() {
     let marks = text_node["marks"].as_array().unwrap();
     assert_eq!(marks.len(), 1);
     assert_eq!(marks[0]["type"], "code");
+}
+
+/// Every mark the editor has, alone and with each other one, in both orders.
+#[test]
+fn every_mark_and_pair_of_marks_becomes_markdown_with_its_words() {
+    let marks = [
+        json!({"type": "bold"}),
+        json!({"type": "italic"}),
+        json!({"type": "underline"}),
+        json!({"type": "strike"}),
+        json!({"type": "code"}),
+        json!({"type": "highlight"}),
+        json!({"type": "link", "attrs": {"href": "https://example.com"}}),
+    ];
+    let write = |marks: &[&serde_json::Value]| {
+        let doc = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
+            {"type": "text", "text": "Ship "},
+            {"type": "text", "text": "the old plan", "marks": marks},
+            {"type": "text", "text": " today"},
+        ]}]});
+        tiptap_json_to_md(&doc).unwrap_or_else(|error| panic!("{marks:?}: {error}"))
+    };
+    for one in &marks {
+        for other in &marks {
+            let md = write(&[one, other]);
+            assert!(
+                md.starts_with("Ship ")
+                    && md.contains("the old plan")
+                    && md.trim_end().ends_with(" today"),
+                "{md}"
+            );
+        }
+        write(&[one]);
+    }
+    write(&marks.iter().collect::<Vec<_>>());
+
+    let struck = write(&[&marks[3]]);
+    assert_eq!(struck.trim_end(), "Ship ~~the old plan~~ today");
+    assert_eq!(
+        write(&[&marks[0], &marks[3]]).trim_end(),
+        "Ship ~~**the old plan**~~ today"
+    );
+    let back = md_to_tiptap_json(&struck).unwrap();
+    assert_eq!(
+        back["content"][0]["content"][1],
+        json!({"type": "text", "text": "the old plan", "marks": [{"type": "strike"}]})
+    );
+}
+
+#[test]
+fn struck_out_words_read_back_as_struck_out() {
+    let strike = |text: &str, more: &[&str]| {
+        let marks: Vec<_> = ["strike"]
+            .iter()
+            .chain(more)
+            .map(|kind| json!({"type": kind}))
+            .collect();
+        json!({"type": "text", "text": text, "marks": marks})
+    };
+    let plain = |text: &str| json!({"type": "text", "text": text});
+    for (content, wanted, struck) in [
+        (
+            vec![
+                strike("Ship ", &[]),
+                strike("on Friday", &["bold"]),
+                plain(" now"),
+            ],
+            "~~Ship **on Friday**~~ now",
+            "Ship on Friday",
+        ),
+        (
+            vec![strike("20 people and ", &[]), plain("30")],
+            "~~20 people and~~ 30",
+            "20 people and",
+        ),
+        (
+            vec![
+                plain("a"),
+                strike(" ", &["bold"]),
+                strike(" b ", &[]),
+                strike(" ", &[]),
+                plain("c"),
+            ],
+            "a  ~~b~~  c",
+            "b",
+        ),
+        (
+            vec![strike("about ~20 or ~~30", &[])],
+            r"~~about \~20 or \~\~30~~",
+            "about ~20 or ~~30",
+        ),
+        (vec![strike("~20", &[])], r"~~\~20~~", "~20"),
+    ] {
+        let md =
+            to_md(json!({"type": "doc", "content": [{"type": "paragraph", "content": content}]}));
+        assert_eq!(md.trim_end(), wanted);
+        let back = md_to_tiptap_json(&md).unwrap();
+        let read: String = back["content"][0]["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|node| {
+                node["marks"]
+                    .as_array()
+                    .is_some_and(|marks| marks.contains(&json!({"type": "strike"})))
+            })
+            .filter_map(|node| node["text"].as_str())
+            .collect();
+        assert_eq!(read, struck, "{md}");
+    }
+    let spaces = json!({"type": "doc", "content": [{"type": "paragraph", "content": [plain("a"), strike(" ", &[]), plain("b")]}]});
+    assert_eq!(to_md(spaces).trim_end(), "a b");
 }
 
 #[test]

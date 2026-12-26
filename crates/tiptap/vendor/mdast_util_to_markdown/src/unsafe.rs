@@ -311,6 +311,14 @@ impl<'a> Unsafe<'a> {
             ),
             Self::new('~', None, None, vec![], vec![], true),
             Self::new(
+                '~',
+                None,
+                None,
+                vec![ConstructName::Strikethrough],
+                full_phrasing_spans.clone(),
+                false,
+            ),
+            Self::new(
                 '$',
                 None,
                 if options.single_dollar_text_math {
