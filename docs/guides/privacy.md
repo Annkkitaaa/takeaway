@@ -61,7 +61,7 @@ Neither one includes your meetings. We never get recordings, transcripts, notes,
 
 It uses a random number made when Takeaway is installed. That number isn't tied to your Mac's hardware or your account. Takeaway makes a new one when you sign out.
 
-**Error reports** say which step failed, an error number, or the place in Takeaway's code where it crashed. We never send the error's text. They carry the same version details and random number, and can name the AI provider involved, but never your plan. If Takeaway quits unexpectedly, it asks before sending a report.
+**Error reports** say which step failed, an error number, or the place in Takeaway's code where it crashed. We never send the error's text. They carry the same version details and random number, and can name the AI provider involved, but never your plan. If Takeaway crashes, it sends a report when error reports are on. When they're off, it asks you the next time you open it.
 
 PostHog stores both for us in the European Union. It sees your internet address when Takeaway connects. We've told it not to keep the address or look up your location. Events are kept for one year. What you already shared isn't linked to your account, so deleting your account doesn't remove it. It goes after one year.
 
