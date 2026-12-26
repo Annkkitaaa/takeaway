@@ -830,3 +830,32 @@ impl EntityInputHandler for EditorPane {
         self.hit(position)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use serde_json::json;
+
+    use crate::editor::pane_tests::{fixture_titled, frame};
+
+    #[gpui::test]
+    fn link_field_keeps_its_keys_and_the_selected_image(cx: &mut TestAppContext) {
+        let image = json!({"type": "image", "attrs": {"src": "https://example.com/a.png"}});
+        let (fixture, cx) = fixture_titled(cx, vec![image], None);
+        let editor = fixture.editor.clone();
+        let image = editor.read_with(cx, |e, _| {
+            let root = &e.model.as_ref().unwrap().document.root;
+            Some((0, root.children.get(0).unwrap().id))
+        });
+        editor.update_in(cx, |e, window, cx| {
+            e.focus.focus(window, cx);
+            e.selected_image = image;
+        });
+        for keystroke in ["secondary-k", "up"] {
+            cx.simulate_keystrokes(keystroke);
+            frame(cx);
+            assert!(editor.read_with(cx, |e, _| e.link_input.is_some()));
+            assert_eq!(editor.read_with(cx, |e, _| e.selected_image), image);
+        }
+    }
+}
