@@ -211,33 +211,11 @@ async fn a_transcript_is_confirmed_only_once_saved_and_a_closed_app_saves_it_onc
     assert_eq!(confirmed().await, 1);
 }
 
-/// After a restart the voice book is empty and a new recording is a new transcript: its numbers
-/// must still start above every one the meeting has saved, or two people share a label.
+/// A short reply can't be told by its voice; the guest keeps the number the service gave.
 #[tokio::test]
-async fn a_new_recording_reuses_no_speaker_number_of_the_meeting() {
+async fn a_guest_of_short_replies_over_several_pieces_stays_one_speaker() {
     let dir = tempfile::tempdir().unwrap();
     let (store, session, transcript, chunk) = one_chunk(dir.path()).await;
-    let owner = session.clone();
-    store
-        .0
-        .submit(move |services| async move {
-            let hints = json!([{ "id": "old:provider_speaker_index", "word_id": "old",
-                "type": "provider_speaker_index",
-                "value": json!({ "channel": 1, "speaker_index": 4 }).to_string() }]);
-            services
-                .executor
-                .execute(
-                    "INSERT INTO transcripts (id, session_id, started_at_ms, speaker_hints_json) VALUES ('earlier', ?, 0, ?)".into(),
-                    vec![json!(owner), json!(hints.to_string())],
-                )
-                .await
-                .map_err(failure)?;
-            Ok(())
-        })
-        .unwrap()
-        .receive()
-        .await
-        .unwrap();
     let server = wiremock::MockServer::start().await;
     wiremock::Mock::given(wiremock::matchers::method("POST"))
         .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
@@ -245,8 +223,8 @@ async fn a_new_recording_reuses_no_speaker_number_of_the_meeting() {
             // The second channel is the far side.
             "results": { "channels": [
                 { "alternatives": [{ "transcript": "", "confidence": 1.0, "words": [] }] },
-                { "alternatives": [{ "transcript": "hello", "confidence": 1.0,
-                    "words": [{ "word": "hello", "start": 0.0, "end": 0.2,
+                { "alternatives": [{ "transcript": "yes", "confidence": 1.0,
+                    "words": [{ "word": "yes", "start": 0.0, "end": 0.2,
                         "confidence": 1.0, "speaker": 0 }] }] }
             ] }
         })))
@@ -265,22 +243,44 @@ async fn a_new_recording_reuses_no_speaker_number_of_the_meeting() {
             ))
         })
     });
-    Recovery::default()
-        .repair(
-            &store,
-            session,
-            transcript.clone(),
-            chunk,
-            vec![Interval {
-                start: 0,
-                end: 1000,
-            }],
-            &resolver,
-        )
-        .await
-        .unwrap();
+    let recovery = Recovery::default();
+    // Saving a piece deletes its file, so every piece needs its own.
+    let audio = std::fs::read(&chunk.path).unwrap();
+    for piece in 0..3 {
+        let mut chunk = chunk.clone();
+        // A recovery file is named for when it was captured, and its name is its id.
+        chunk.id = format!("{}-0-1000-0.mp3", 1000 + piece);
+        chunk.path = Path::new(&chunk.path)
+            .with_file_name(&chunk.id)
+            .to_string_lossy()
+            .into_owned();
+        std::fs::write(&chunk.path, &audio).unwrap();
+        chunk.capture_started_at += piece * 60_000;
+        recovery
+            .repair(
+                &store,
+                session.clone(),
+                transcript.clone(),
+                chunk,
+                vec![Interval {
+                    start: 0,
+                    end: 1000,
+                }],
+                &resolver,
+            )
+            .await
+            .unwrap();
+    }
     let saved = store.snapshot(transcript).unwrap().receive().await.unwrap();
-    let value: serde_json::Value =
-        serde_json::from_str(saved.hints[0]["value"].as_str().unwrap()).unwrap();
-    assert_eq!(value, json!({ "channel": 1, "speaker_index": 5 }));
+    let numbers: Vec<_> = saved
+        .hints
+        .iter()
+        .filter(|hint| hint["type"] == "provider_speaker_index")
+        .map(|hint| {
+            let value: serde_json::Value =
+                serde_json::from_str(hint["value"].as_str().unwrap()).unwrap();
+            value["speaker_index"].as_u64().unwrap()
+        })
+        .collect();
+    assert_eq!(numbers, [0, 0, 0]);
 }
