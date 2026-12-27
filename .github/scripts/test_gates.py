@@ -533,7 +533,7 @@ class PruneTests(unittest.TestCase):
             self.cache("ci-deps-v2-app-checks-clippy-xcode-26.2-lock-a", 2),
             self.cache("ci-deps-v2-crates-checks-test-xcode-26.2-lock-a", 1),
             self.cache("ci-deps-v2-crates-checks-test-xcode-26.2-lock-b", 2),
-            self.cache("staging-rust-v2-macOS-abc", 1),
+            self.cache("staging-rust-v3-macOS-abc", 1),
             self.cache("production-rust-abc", 1),
             self.cache("ci-deps-v2-app-checks-lint-xcode-26.2-lock-a", 1),
             self.cache("ci-deps-v2-app-checks-test-xcode-26.2-lock-c", 9, ref="refs/pull/7/merge"),

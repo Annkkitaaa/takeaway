@@ -258,7 +258,74 @@ fn convert_inline_content(node: &serde_json::Value) -> Vec<mdast::Node> {
         return vec![];
     };
 
-    content.iter().filter_map(convert_inline_node).collect()
+    let mut nodes = Vec::new();
+    let mut rest = content.as_slice();
+    while let Some(first) = rest.first() {
+        let struck = rest.iter().take_while(|node| is_struck(node)).count();
+        if struck == 0 {
+            nodes.extend(convert_inline_node(first));
+        } else {
+            nodes.extend(convert_struck(&rest[..struck]));
+        }
+        rest = &rest[struck.max(1)..];
+    }
+    nodes
+}
+
+fn is_struck(node: &serde_json::Value) -> bool {
+    node["type"] == "text"
+        && node["marks"]
+            .as_array()
+            .is_some_and(|marks| marks.iter().any(|mark| mark["type"] == "strike"))
+}
+
+/// Neighbouring struck-out texts share one pair of `~~`: `~~a~~~~b~~` does not read back. Spaces at
+/// the ends go outside, where the tildes still count.
+fn convert_struck(run: &[serde_json::Value]) -> Vec<mdast::Node> {
+    let mut run = run.to_vec();
+    for node in &mut run {
+        if let Some(marks) = node["marks"].as_array_mut() {
+            marks.retain(|mark| mark["type"] != "strike");
+        }
+    }
+    let (mut before, mut after) = (String::new(), String::new());
+    for node in &mut run {
+        let text = node["text"].as_str().unwrap_or_default();
+        let kept = text.trim_start().to_owned();
+        before.push_str(&text[..text.len() - kept.len()]);
+        node["text"] = kept.into();
+        if node["text"] != "" {
+            break;
+        }
+    }
+    for node in run.iter_mut().rev() {
+        let text = node["text"].as_str().unwrap_or_default();
+        let kept = text.trim_end().to_owned();
+        after.insert_str(0, &text[kept.len()..]);
+        node["text"] = kept.into();
+        if node["text"] != "" {
+            break;
+        }
+    }
+    let struck: Vec<_> = run
+        .iter()
+        .filter(|node| node["text"] != "")
+        .filter_map(convert_text_with_marks)
+        .collect();
+    let space = |value: String| {
+        (!value.is_empty()).then_some(mdast::Node::Text(mdast::Text {
+            value,
+            position: None,
+        }))
+    };
+    let delete = (!struck.is_empty()).then_some(mdast::Node::Delete(mdast::Delete {
+        children: struck,
+        position: None,
+    }));
+    [space(before), delete, space(after)]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 fn convert_inline_node(node: &serde_json::Value) -> Option<mdast::Node> {
@@ -330,10 +397,6 @@ fn convert_text_with_marks(node: &serde_json::Value) -> Option<mdast::Node> {
                     position: None,
                 })
             }
-            Some("strike") => mdast::Node::Delete(mdast::Delete {
-                children: vec![result],
-                position: None,
-            }),
             _ => result,
         };
     }

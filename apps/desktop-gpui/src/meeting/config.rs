@@ -451,7 +451,12 @@ impl ProviderServices {
                 vec![json!(session), super::access::param()],
             ).await.map_err(failure)?;
             let row = rows.first().ok_or_else(|| failure("Meeting is missing or locked."))?;
-            let memo = super::context::markdown(row["memo"].as_str().unwrap_or_default(), row["body_format"].as_str().unwrap_or_default())?;
+            // These are hints: a note that can't be converted must not stop a recording. The error
+            // can hold the note's words, so it stays out of the log.
+            let memo = super::context::markdown(row["memo"].as_str().unwrap_or_default(), row["body_format"].as_str().unwrap_or_default()).unwrap_or_else(|_| {
+                tracing::warn!("note text left out of the recording hints");
+                String::new()
+            });
             let mut keywords = vec![row["title"].as_str().unwrap_or_default().into()];
             let participants = services.executor.execute(
                 "SELECT p.human_id, COALESCE(NULLIF(h.name, ''), p.display_name) AS name FROM session_participants p LEFT JOIN humans h ON h.id = p.human_id AND h.deleted_at IS NULL WHERE p.session_id = ? AND p.source <> 'excluded' AND p.deleted_at IS NULL ORDER BY p.id LIMIT 500".into(), vec![json!(session)]

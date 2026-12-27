@@ -293,6 +293,82 @@ class OversizedDmgStopsPublishingTests(unittest.TestCase):
         self.assert_upload_stops_on_an_oversized_dmg("staging", "Takeaway Staging_9.9.9_aarch64.dmg")
 
 
+class SwiftPinTests(unittest.TestCase):
+    """The build stage must stop, before signing, unless it used the pinned Swift packages."""
+
+    def build(self, channel, used="1.0.0", rewrites_pins=False, reports_record=True):
+        def pin(version):
+            return {"revision": f"rev-{version}", "version": version}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            packaging = root / "apps/desktop-gpui/packaging"
+            (packaging / "resources/cli").mkdir(parents=True)
+            for name in (f"publish-{channel}.sh", "release_checks.py"):
+                shutil.copy(Path(__file__).parent / name, packaging / name)
+            crate = root / "crates/speech"
+            pins = crate / "swift-lib/Package.resolved"
+            pins.parent.mkdir(parents=True)
+            pins.write_text(json.dumps({"pins": [{"identity": "sample", "state": pin("1.0.0")}]}))
+            for command in (["init", "-q"], ["add", str(pins)],
+                            ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                             "commit", "-qm", "pins"]):
+                subprocess.run(["git", "-C", str(root), *command], check=True)
+            # A cached build folder also holds an older build's record, with another version.
+            for build, version in (("speech-old", "0.9.0"), ("speech-new", used)):
+                record = root / f"cache/app/release/build/{build}/out/swift-rs/speech-swift/workspace-state.json"
+                record.parent.mkdir(parents=True)
+                record.write_text(json.dumps({"object": {"dependencies": [
+                    {"packageRef": {"identity": "sample"}, "state": {"checkoutState": pin(version)}}]}}))
+            out = record.parents[2] if reports_record else root / "cache"
+            messages = root / "messages.json"
+            ran = {"reason": "build-script-executed", "package_id": f"path+file://{crate}#0.1.0", "out_dir": str(out)}
+            # A macro can print a line of its own among Cargo's messages, in any encoding.
+            messages.write_bytes(b"a macro's own line \xff\n" + json.dumps(ran).encode() + b"\n")
+            stubs = root / "stubs"
+            stubs.mkdir()
+            rewrite = f"sed -i '' s/1.0.0/1.0.1/g '{pins}'" if rewrites_pins else ":"
+            for path, body in (
+                (stubs / "curl", 'case "$*" in *-sSI*) printf 404;; *%{http_code}*) printf \'\\n404\';; *) echo \'{"version":"1.0.0"}\';; esac'),
+                (stubs / "node", ":"),
+                (stubs / "cargo", f'case "$*" in *message-format*) {rewrite}; cat "{messages}"; exit;; esac; '
+                                  'mkdir -p "$CARGO_TARGET_DIR/release"; cd "$CARGO_TARGET_DIR/release"; '
+                                  'printf \'#!/bin/sh\\necho "(%s)"\\n\' "$TAKEAWAY_CHANNEL" > takeaway; chmod +x takeaway'),
+                (packaging / "check-api.sh", ":"),
+                (packaging / "archive-dsym.sh", "echo reached-symbols"),
+            ):
+                path.write_text(f"#!/bin/sh\n{body}\n")
+                path.chmod(0o755)
+            result = subprocess.run(
+                ["zsh", str(packaging / f"publish-{channel}.sh"), "build"],
+                env={**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}", "APP_VERSION": "9.9.9",
+                     f"TAKEAWAY_{channel.upper()}_CACHE": str(root / "cache"),
+                     f"{channel.upper()}_DOWNLOADS": "https://example.invalid",
+                     "TAKEAWAY_ISSUER_URL": "https://example.invalid", "TAKEAWAY_API_URL": "https://example.invalid",
+                     "POSTHOG_API_KEY": "phc_dummy", "GITHUB_OUTPUT": ""},
+                capture_output=True, text=True,
+            )
+            return result.returncode, result.stdout + result.stderr
+
+    def test_only_a_build_on_the_pinned_swift_packages_goes_on(self):
+        for channel in ("staging", "production"):
+            with self.subTest(channel):
+                code, output = self.build(channel)
+                self.assertEqual(code, 0, output)
+                self.assertIn("sample 1.0.0", output)
+                self.assertIn("reached-symbols", output)
+            for case, said in (
+                ({"used": "1.0.1"}, "sample is pinned to 1.0.0 (rev-1.0.0), but the build used 1.0.1 (rev-1.0.1)"),
+                ({"rewrites_pins": True}, "the build changed this file"),
+                ({"reports_record": False}, "no record of the versions this build used"),
+            ):
+                with self.subTest(channel, **case):
+                    code, output = self.build(channel, **case)
+                    self.assertNotEqual(code, 0, output)
+                    self.assertIn(said, output)
+                    self.assertNotIn("reached-symbols", output)
+
+
 class BuildStageSecretTests(unittest.TestCase):
     def test_no_secret_reaches_the_build_tools_of_either_channel(self):
         secrets = ("APPLE_ID", "APPLE_PASSWORD", "UPDATER_SIGNING_PRIVATE_KEY",
