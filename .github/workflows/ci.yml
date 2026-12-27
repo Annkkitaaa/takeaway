@@ -245,7 +245,7 @@ jobs:
   # Each workspace needs Apple frameworks and a different Rust toolchain. Run lint
   # beside tests on separate runners. actions/cache keeps third-party dependencies only
   # (our crates are cleaned before the save) and falls back to the previous lockfile's cache.
-  # Deploy caches use separate staging-rust-v2 and production-rust keys.
+  # Deploy caches use separate staging-rust-v3 and production-rust keys.
   crates-checks:
     name: crates-checks (${{ matrix.check }})
     needs: [quick-crates, identical]
@@ -495,8 +495,8 @@ jobs:
             ~/.cargo/git
             ~/Library/Caches/takeaway-staging-ci
             ~/Library/Caches/ort.pyke.io
-          key: staging-rust-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'apps/desktop-gpui/Cargo.lock', 'rust-toolchain.toml', 'apps/desktop-gpui/rust-toolchain.toml') }}
-          restore-keys: staging-rust-v2-${{ runner.os }}-
+          key: staging-rust-v3-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'apps/desktop-gpui/Cargo.lock', 'rust-toolchain.toml', 'apps/desktop-gpui/rust-toolchain.toml') }}
+          restore-keys: staging-rust-v3-${{ runner.os }}-
       - uses: ./.github/actions/dmg-size
         with:
           channel: ${{ (github.ref == 'refs/heads/main' || github.base_ref == 'main') && 'stable' || 'staging' }}

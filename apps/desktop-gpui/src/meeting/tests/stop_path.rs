@@ -5,6 +5,8 @@ use std::{collections::HashSet, path::PathBuf, sync::Mutex, time::Duration};
 use super::*;
 use crate::meeting::capture::{CAPTURE_TEST_LOCK, CaptureService, Phase};
 
+mod note_marks;
+
 async fn recorded(capture: &CaptureService) {
     tokio::time::timeout(Duration::from_secs(40), async {
         while capture.take_update().amplitude == (0, 0) {

@@ -6,7 +6,7 @@ use crate::{
     association::Association,
     construct_name::ConstructName,
     handle::{
-        emphasis::peek_emphasis, html::peek_html, image::peek_image,
+        delete::peek_delete, emphasis::peek_emphasis, html::peek_html, image::peek_image,
         image_reference::peek_image_reference, inline_code::peek_inline_code,
         inline_math::peek_inline_math, link::peek_link, link_reference::peek_link_reference,
         strong::peek_strong, Handle,
@@ -306,6 +306,7 @@ impl<'a> State<'a> {
             Node::Blockquote(block_quote) => block_quote.handle(self, info, parent, node),
             Node::Code(code) => code.handle(self, info, parent, node),
             Node::Definition(definition) => definition.handle(self, info, parent, node),
+            Node::Delete(delete) => delete.handle(self, info, parent, node),
             Node::Emphasis(emphasis) => emphasis.handle(self, info, parent, node),
             Node::Heading(heading) => heading.handle(self, info, parent, node),
             Node::Html(html) => html.handle(self, info, parent, node),
@@ -406,19 +407,22 @@ impl<'a> State<'a> {
 
     /// No JS equivalent.
     pub fn new(options: &'a Options) -> Self {
+        let mut r#unsafe = Unsafe::get_default_unsafe(options);
+        r#unsafe.push(Unsafe::strikethrough());
         State {
             bullet_current: None,
             bullet_last_used: None,
             index_stack: Vec::new(),
             options,
             stack: Vec::new(),
-            r#unsafe: Unsafe::get_default_unsafe(options),
+            r#unsafe,
         }
     }
 
     /// No JS equivalent.
     fn peek_node(&self, node: &Node) -> Option<char> {
         match node {
+            Node::Delete(_) => Some(peek_delete()),
             Node::Emphasis(_) => Some(peek_emphasis(self)),
             Node::Html(_) => Some(peek_html()),
             Node::ImageReference(_) => Some(peek_image_reference()),
