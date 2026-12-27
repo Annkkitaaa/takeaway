@@ -467,6 +467,7 @@ impl ExportModal {
             .collect();
         let runtime = self.runtime.clone();
         let session = self.session.clone();
+        let exported = session.clone();
         cx.spawn(async move |this, cx| {
             // A failed save keeps its draft in the editor; the stored note still exports.
             for flush in flushes {
@@ -508,7 +509,7 @@ impl ExportModal {
                         let runtime = this.runtime.clone();
                         cx.spawn(async move |_, _| {
                             use crate::product::local::getting_started::{Shared, mark_shared};
-                            let _ = mark_shared(&runtime, Shared::Ready).await;
+                            let _ = mark_shared(&runtime, &exported, Shared::Ready).await;
                         })
                         .detach();
                         this.phase = ExportModalPhase::Ready {

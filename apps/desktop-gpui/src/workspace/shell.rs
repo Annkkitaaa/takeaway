@@ -54,7 +54,7 @@ pub struct WorkspaceView {
     pub(super) library: Entity<LibraryView>,
     /// The getting started card on Home, while there is one.
     pub(super) getting_started: Option<crate::product::local::getting_started::Card>,
-    pub(super) getting_started_read: u64,
+    pub(super) getting_started_load: Option<gpui::Task<()>>,
     pub(super) action_items: Entity<super::action_items::ActionItemsView>,
     pub(super) note: Entity<NoteView>,
     pub(super) picker: Entity<NotePicker>,
@@ -355,7 +355,7 @@ impl WorkspaceView {
             focus,
             library,
             getting_started: None,
-            getting_started_read: 0,
+            getting_started_load: None,
             action_items,
             note,
             picker,

@@ -53,27 +53,24 @@ fn done(title: SharedString) -> Step {
 impl WorkspaceView {
     /// Reads the card again; called when the library, the calendar or the route changes.
     pub(super) fn load_getting_started(&mut self, cx: &mut Context<Self>) {
-        // A read that started before a later one, or before Hide, is out of date.
-        self.getting_started_read += 1;
-        let read = self.getting_started_read;
+        // Kept in one field: a later read, or Hide, drops one that is out of date.
         let runtime = self.runtime.clone();
-        cx.spawn(async move |this, cx| {
+        self.getting_started_load = Some(cx.spawn(async move |this, cx| {
             let Ok(card) = getting_started::load(&runtime).await else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                if this.getting_started_read == read && this.getting_started != card {
+                if this.getting_started != card {
                     this.getting_started = card;
                     cx.notify();
                 }
             });
-        })
-        .detach();
+        }));
     }
 
     fn hide_getting_started(&mut self, cx: &mut Context<Self>) {
         self.getting_started = None;
-        self.getting_started_read += 1;
+        self.getting_started_load = None;
         cx.notify();
         let runtime = self.runtime.clone();
         cx.spawn(async move |_, _| {
@@ -468,6 +465,60 @@ mod tests {
         assert_eq!(main_step(&all), Some(2));
         assert_eq!(main_step(&all[..2]), Some(1));
         assert_eq!(main_step(&all[..1]), None);
+    }
+
+    #[gpui::test]
+    fn leaving_or_hiding_drops_what_was_still_on_its_way(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("card.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(
+            runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO app_settings (id, value_json) VALUES ('getting_started', '{}')"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(crate::workspace::mutations::failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let lane = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let cx = cx.add_empty_window();
+        let workspace =
+            cx.update(|window, cx| cx.new(|cx| WorkspaceView::new(lane, ready, window, cx)));
+        // Share, then Home before the note has loaded.
+        workspace.update(cx, |workspace, cx| {
+            workspace.ready = true;
+            workspace.getting_started_act(Act::Share(SessionId("s".into())), cx);
+            assert!(workspace.note.read(cx).share_asked());
+            workspace.open_route(Route::Empty, false, cx);
+            assert!(!workspace.note.read(cx).share_asked());
+        });
+        // A read on its way when Hide is pressed doesn't bring the card back.
+        workspace.update(cx, |workspace, cx| {
+            workspace.load_getting_started(cx);
+            workspace.hide_getting_started(cx);
+        });
+        for _ in 0..100 {
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        workspace.update(cx, |workspace, _| {
+            assert_eq!(workspace.getting_started, None)
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]

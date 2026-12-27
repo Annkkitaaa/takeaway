@@ -5231,12 +5231,6 @@ async fn start(
             }
         };
         super::recovery::stamp_account(runtime, &session, account_id).await?;
-        // For the getting started card; a recording never waits on it or fails for it.
-        if let Err(error) =
-            crate::product::local::getting_started::mark_captured(runtime, &session).await
-        {
-            tracing::warn!(%error, "the recording was not noted for Home");
-        }
         let started = prepared.started;
         let has_calendar_event = prepared.has_calendar_event;
         let previous_marker = prepared.previous_marker;
@@ -6287,6 +6281,17 @@ async fn finish_inner(
         services.executor.execute_transaction(statements).await.map_err(failure)?;
         Ok(())
     })?.receive().await?;
+    // The getting started card ticks here: Stop ended well. It never fails a recording.
+    if let Err(error) = crate::product::local::getting_started::mark_recorded(
+        runtime,
+        &session,
+        &snapshot.transcript,
+        validated_audio.is_some(),
+    )
+    .await
+    {
+        tracing::warn!(%error, "the recording was not noted for Home");
+    }
     meeting_router.adopt(&session_id);
     let status: Arc<str> = if unresolved {
         "Recording saved; earlier audio is still waiting for recovery".into()

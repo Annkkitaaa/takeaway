@@ -46,19 +46,11 @@ impl Card {
     }
 }
 
-/// A transcript with words in a note this Mac recorded, the welcome note included: its own text
-/// asks people to record in it. An uploaded file is saved like a recording, hence the mark.
-const RECORDING: &str = "SELECT 1 AS found FROM transcripts t JOIN sessions s ON s.id = t.session_id AND s.deleted_at IS NULL \
-    WHERE t.deleted_at IS NULL AND octet_length(t.words_json) > 2 \
-    AND COALESCE(t.source, '') NOT IN ('import', 'subtitle_import') \
-    AND EXISTS (SELECT 1 FROM app_settings g, json_each(g.value_json) k \
-        WHERE g.id = 'getting_started' AND k.key = 'captured:' || t.session_id)";
-
-const SHAREABLE: &str = "SELECT s.id FROM sessions s JOIN session_documents d ON d.session_id = s.id \
+/// Notes worth sharing: a note with clean notes that isn't locked.
+const CLEAN: &str = "FROM sessions s JOIN session_documents d ON d.session_id = s.id \
     AND d.deleted_at IS NULL AND d.kind = 'summary' \
     WHERE s.deleted_at IS NULL AND s.locked = 0 \
-    AND (instr(d.body, '\"text\"') > 0 OR (d.body_format = 'markdown' AND trim(d.body) <> '')) \
-    ORDER BY s.created_at DESC, s.id LIMIT 1";
+    AND (instr(d.body, '\"text\"') > 0 OR (d.body_format = 'markdown' AND trim(d.body) <> ''))";
 
 /// `None` when there is no card to show. Saves what has been done, so deleting the test note
 /// doesn't untick it; only the calendar follows the state of now.
@@ -79,7 +71,7 @@ pub async fn load(runtime: &RuntimeHandle) -> Result<Option<Card>> {
     let provider = settings.text("current_llm_provider");
     let own_model = !provider.is_empty() && provider != "takeaway";
     let saved_true = |key: &str| saved.get(key) == Some(&Value::Bool(true));
-    let (was_recorded, was_met) = (saved_true("recorded"), saved_true("met"));
+    let (recorded, met) = (saved_true("recorded"), saved_true("met"));
     let shared = match saved.get("shared").and_then(Value::as_str) {
         Some("sent") => Some(Shared::Sent),
         Some("ready") => Some(Shared::Ready),
@@ -94,22 +86,13 @@ pub async fn load(runtime: &RuntimeHandle) -> Result<Option<Card>> {
             )
             .await
             .map_err(failure)?;
-            // What is saved as done is not asked for again.
-            let recorded = was_recorded
-                || !found(format!("{RECORDING} LIMIT 1"))
-                    .await
-                    .map_err(failure)?
-                    .is_empty();
-            let met = was_met
-                || !found(format!(
-                    "{RECORDING} AND COALESCE(s.event_id, '') <> '' LIMIT 1"
-                ))
-                .await
-                .map_err(failure)?
-                .is_empty();
             let share = match shared {
                 Some(_) => Vec::new(),
-                None => found(SHAREABLE.into()).await.map_err(failure)?,
+                None => found(format!(
+                    "SELECT s.id {CLEAN} ORDER BY s.created_at DESC, s.id LIMIT 1"
+                ))
+                .await
+                .map_err(failure)?,
             };
             Ok(Card {
                 calendar: !calendar.is_empty(),
@@ -127,40 +110,23 @@ pub async fn load(runtime: &RuntimeHandle) -> Result<Option<Card>> {
         .await?;
     card.reminds = reminds;
     card.own_model = own_model;
-    let newly = (card.recorded && !was_recorded) || (card.met && !was_met);
     if card.done() == 4 {
         hide(runtime).await?;
         return Ok(None);
-    }
-    if newly {
-        update(
-            runtime,
-            "json_set(value_json, '$.recorded', json(?), '$.met', json(?))",
-            vec![
-                json!(card.recorded.to_string()),
-                json!(card.met.to_string()),
-            ],
-        )
-        .await?;
     }
     Ok(Some(card))
 }
 
 /// Changes the saved value, only while there is a card.
-async fn update(
-    runtime: &RuntimeHandle,
-    value: &'static str,
-    mut params: Vec<Value>,
-) -> Result<()> {
-    params.push(json!(KEY));
+async fn update(runtime: &RuntimeHandle, change: String, params: Vec<Value>) -> Result<()> {
     runtime
         .submit(move |services| async move {
             services
                 .executor
                 .execute(
                     format!(
-                        "UPDATE app_settings SET value_json = {value}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
-                         WHERE id = ? AND json_valid(value_json) AND json_type(value_json) = 'object' RETURNING id"
+                        "UPDATE app_settings SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), value_json = {change} \
+                         AND id = '{KEY}' AND json_valid(value_json) AND json_type(value_json) = 'object' RETURNING id"
                     ),
                     params,
                 )
@@ -172,27 +138,43 @@ async fn update(
         .await
 }
 
-/// This Mac started recording into a note.
-pub async fn mark_captured(runtime: &RuntimeHandle, session: &SessionId) -> Result<()> {
+/// A recording finished on this Mac. An empty one, with no audio kept and no words, marks
+/// nothing. On a calendar note it is also the first meeting.
+pub async fn mark_recorded(
+    runtime: &RuntimeHandle,
+    session: &SessionId,
+    transcript: &str,
+    audio: bool,
+) -> Result<()> {
     update(
         runtime,
-        "json_set(value_json, '$.\"captured:' || ? || '\"', json('true'))",
-        vec![json!(session.0)],
+        "json_set(value_json, '$.recorded', json('true'), '$.met', json(CASE WHEN \
+             json_extract(value_json, '$.met') OR EXISTS (SELECT 1 FROM sessions WHERE id = ? AND COALESCE(event_id, '') <> '') \
+             THEN 'true' ELSE 'false' END)) \
+         WHERE (? OR EXISTS (SELECT 1 FROM transcripts WHERE id = ? AND octet_length(words_json) > 2))"
+            .into(),
+        vec![json!(session.0), json!(audio), json!(transcript)],
     )
     .await
 }
 
 pub async fn hide(runtime: &RuntimeHandle) -> Result<()> {
-    update(runtime, "'false'", vec![]).await
+    update(runtime, "'false' WHERE 1".into(), vec![]).await
 }
 
-pub async fn mark_shared(runtime: &RuntimeHandle, how: Shared) -> Result<()> {
+/// A note left the app. Only clean notes count, so exporting the welcome note alone doesn't.
+pub async fn mark_shared(runtime: &RuntimeHandle, session: &SessionId, how: Shared) -> Result<()> {
     // A later draft doesn't take back that something was sent.
     let value = match how {
-        Shared::Sent => "json_set(value_json, '$.shared', 'sent')",
-        Shared::Ready => {
-            "json_set(value_json, '$.shared', COALESCE(json_extract(value_json, '$.shared'), 'ready'))"
-        }
+        Shared::Sent => "'sent'",
+        Shared::Ready => "COALESCE(json_extract(value_json, '$.shared'), 'ready')",
     };
-    update(runtime, value, vec![]).await
+    update(
+        runtime,
+        format!(
+            "json_set(value_json, '$.shared', {value}) WHERE EXISTS (SELECT 1 {CLEAN} AND s.id = ?)"
+        ),
+        vec![json!(session.0)],
+    )
+    .await
 }

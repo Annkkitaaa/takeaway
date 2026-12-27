@@ -134,6 +134,10 @@ impl NoteView {
         self.share_on_open = id;
     }
 
+    pub(in crate::workspace) fn share_asked(&self) -> bool {
+        self.share_on_open.is_some()
+    }
+
     pub(super) fn share_if_asked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let showing = self.current.as_ref().map(|open| &open.summary.id);
         if self.share_on_open.is_some()
@@ -258,8 +262,12 @@ impl NoteView {
                     );
                     return;
                 };
-                let modal = cx
-                    .new(|cx| SlackPreview::new(service, runtime, title, notes, steps, window, cx));
+                let modal = cx.new(|cx| {
+                    let mut preview =
+                        SlackPreview::new(service, runtime, title, notes, steps, window, cx);
+                    preview.note = Some(id.clone());
+                    preview
+                });
                 let closed = cx.subscribe_in(
                     &modal,
                     window,
@@ -313,6 +321,7 @@ impl NoteView {
             return;
         };
         let runtime = self.runtime.clone();
+        let note = session.summary.id.clone();
         cx.spawn(async move |_, cx| {
             let Ok((emails, steps)) = load.receive().await else {
                 cx.update(|cx| toasts::error("Couldn't open the email draft", cx));
@@ -340,7 +349,7 @@ impl NoteView {
                 }
                 cx.open_url(&draft.url);
             });
-            let _ = getting_started::mark_shared(&runtime, Shared::Ready).await;
+            let _ = getting_started::mark_shared(&runtime, &note, Shared::Ready).await;
         })
         .detach();
     }
@@ -654,7 +663,8 @@ mod tests {
                     services
                         .executor
                         .execute(
-                            "INSERT INTO sessions(id,title) VALUES ('s','Sync'),('o','Other')"
+                            "INSERT INTO sessions(id,title,deleted_at) VALUES ('s','Sync',NULL),\
+                             ('o','Other',NULL),('gone','Gone','2026-12-01T00:00:00Z')"
                                 .into(),
                             vec![],
                         )

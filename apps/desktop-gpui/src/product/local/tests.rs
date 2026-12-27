@@ -2008,11 +2008,24 @@ async fn sql(runtime: &RuntimeHandle, statement: &'static str) {
         .unwrap();
 }
 
-async fn captured(runtime: &RuntimeHandle, session: &str) {
-    getting_started::mark_captured(runtime, &desktop_runtime::SessionId(session.into()))
+async fn recorded(runtime: &RuntimeHandle, session: &str, transcript: &str, audio: bool) {
+    let session = desktop_runtime::SessionId(session.into());
+    getting_started::mark_recorded(runtime, &session, transcript, audio)
         .await
         .unwrap();
 }
+
+async fn shared(runtime: &RuntimeHandle, session: &str, how: getting_started::Shared) {
+    let session = desktop_runtime::SessionId(session.into());
+    getting_started::mark_shared(runtime, &session, how)
+        .await
+        .unwrap();
+}
+
+const NOTES: [&str; 2] = [
+    "INSERT INTO sessions (id, title) VALUES ('notes', 'Notes')",
+    "INSERT INTO session_documents (id, session_id, kind, body_format, body) VALUES ('d', 'notes', 'summary', 'markdown', 'Agreed')",
+];
 
 const SPOKEN: &str = "INSERT INTO transcripts (id, session_id, started_at_ms, words_json) SELECT 'spoken', id, 1, '[{\"text\":\"hi\"}]' FROM sessions WHERE id = 'own'";
 
@@ -2041,16 +2054,12 @@ async fn a_new_setup_gets_the_card_and_a_recording_in_the_welcome_note_counts() 
             .unwrap()
             .reminds
     );
-    sql(&runtime, "INSERT INTO transcripts (id, session_id, started_at_ms, words_json) SELECT 'w', id, 1, '[{\"text\":\"hi\"}]' FROM sessions").await;
+    // A recording made in the welcome note counts; exporting its own text doesn't.
     let welcome = data::complete_onboarding(&runtime).await.unwrap();
-    captured(&runtime, &welcome.0).await;
-    assert!(
-        getting_started::load(&runtime)
-            .await
-            .unwrap()
-            .unwrap()
-            .recorded
-    );
+    recorded(&runtime, &welcome.0, "", true).await;
+    shared(&runtime, &welcome.0, getting_started::Shared::Ready).await;
+    let card = getting_started::load(&runtime).await.unwrap().unwrap();
+    assert!(card.recorded && card.shared.is_none(), "{card:?}");
     runtime.shutdown().await.unwrap();
 }
 
@@ -2105,10 +2114,22 @@ async fn steps_tick_from_the_database_and_only_the_calendar_unticks() {
         "INSERT INTO sessions (id, title) VALUES ('own', 'Test')",
     )
     .await;
+    // An uploaded file is saved like a recording, and an import as itself: neither ticks.
     sql(&runtime, SPOKEN).await;
-    // An uploaded file looks the same in the database and ticks nothing.
+    sql(
+        &runtime,
+        "UPDATE transcripts SET source = 'batch_transcription'",
+    )
+    .await;
+    sql(&runtime, "INSERT INTO transcripts (id, session_id, source, started_at_ms, words_json) VALUES ('up', 'own', 'import', 2, '[{\"text\":\"hi\"}]')").await;
     assert!(!load().await.recorded);
-    captured(&runtime, "own").await;
+    // Nor does an empty recording.
+    recorded(&runtime, "own", "none", false).await;
+    assert!(!load().await.recorded);
+    recorded(&runtime, "own", "spoken", false).await;
+    for statement in NOTES {
+        sql(&runtime, statement).await;
+    }
     let card = load().await;
     assert!(card.calendar && card.recorded && !card.met, "{card:?}");
     // The app's own disconnect.
@@ -2124,16 +2145,10 @@ async fn steps_tick_from_the_database_and_only_the_calendar_unticks() {
     .await;
     let card = load().await;
     assert!(!card.calendar && card.recorded, "{card:?}");
-    getting_started::mark_shared(&runtime, getting_started::Shared::Ready)
-        .await
-        .unwrap();
+    shared(&runtime, "notes", getting_started::Shared::Ready).await;
     assert_eq!(load().await.shared, Some(getting_started::Shared::Ready));
-    getting_started::mark_shared(&runtime, getting_started::Shared::Sent)
-        .await
-        .unwrap();
-    getting_started::mark_shared(&runtime, getting_started::Shared::Ready)
-        .await
-        .unwrap();
+    shared(&runtime, "notes", getting_started::Shared::Sent).await;
+    shared(&runtime, "notes", getting_started::Shared::Ready).await;
     assert_eq!(load().await.shared, Some(getting_started::Shared::Sent));
     runtime.shutdown().await.unwrap();
 }
@@ -2154,20 +2169,18 @@ async fn hidden_or_finished_the_card_is_gone_for_good() {
                 "INSERT INTO sessions (id, title, event_id) VALUES ('own', 'Review', 'e1')",
             )
             .await;
-            sql(&first, SPOKEN).await;
-            captured(&first, "own").await;
-            getting_started::mark_shared(&first, getting_started::Shared::Sent)
-                .await
-                .unwrap();
+            recorded(&first, "own", "", true).await;
+            for statement in NOTES {
+                sql(&first, statement).await;
+            }
+            shared(&first, "notes", getting_started::Shared::Sent).await;
         }
         assert_eq!(getting_started::load(&first).await.unwrap(), None, "{hide}");
         first.shutdown().await.unwrap();
         let reopened = runtime(root.path()).await;
         // A later share or a disconnected calendar doesn't bring it back.
         sql(&reopened, "UPDATE calendars SET enabled = 0").await;
-        getting_started::mark_shared(&reopened, getting_started::Shared::Ready)
-            .await
-            .unwrap();
+        shared(&reopened, "notes", getting_started::Shared::Ready).await;
         assert_eq!(
             getting_started::load(&reopened).await.unwrap(),
             None,
