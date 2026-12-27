@@ -401,7 +401,6 @@ mod tests {
     use crate::product::local::getting_started::Card;
     use crate::workspace::shell::Navigate;
     use desktop_runtime::{RuntimeHandle, SessionId};
-    use gpui::AppContext as _;
 
     /// Each step's title, detail and button.
     fn steps(

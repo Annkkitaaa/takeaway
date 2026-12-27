@@ -74,7 +74,7 @@ pub struct WorkspaceView {
     events_cancel: CancellationToken,
     events_loaded: Option<std::time::Instant>,
     creating: bool,
-    ready: bool,
+    pub(super) ready: bool,
     pub(super) picker_open: bool,
     pub(super) sort_menu: Option<super::sidebar::SortMenu>,
     pub(super) return_focus: Option<FocusHandle>,
@@ -799,7 +799,7 @@ impl WorkspaceView {
         }
     }
 
-    fn can_navigate(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn can_navigate(&mut self, cx: &mut Context<Self>) -> bool {
         let note = self.note.read(cx);
         if self.creating
             || note.has_unsaved_title(cx)
