@@ -24,6 +24,9 @@ const SILENT_DB: f64 = -60.0;
 const SPEECH_DB: f64 = -45.0;
 /// Echo is judged only after the other side has talked for this many frames (5 s).
 const ECHO_FRAMES: usize = 5 * FRAMES_PER_SECOND;
+/// The mic with and without the other side is compared inside stretches this long, so a room
+/// that grows louder during a recording is not heard as echo.
+const ECHO_BLOCK_FRAMES: usize = 30 * FRAMES_PER_SECOND;
 /// The longest pause between two words of one sentence.
 const SENTENCE_GAP_SECS: f64 = 1.0;
 /// A word this close behind the one before it was said in the same breath.
@@ -96,26 +99,39 @@ fn side_energy(path: &str) -> Result<[Vec<f64>; 2], String> {
 }
 
 /// Whether the other side comes back on the mic: while it talks the mic is clearly louder than
-/// while it doesn't. Headphones, a fan or a hum leave the two alike.
+/// while it doesn't, in most stretches that have both. Headphones, a fan or a hum leave the
+/// two alike.
 // shortcut: under 5 s of the other side talking counts as no echo.
 fn echo_on_mic(energy: &[Vec<f64>; 2]) -> bool {
     let power = |db: f64| FRAME_SAMPLES as f64 * 10f64.powf(db / 10.0);
-    let (mut talking, mut quiet) = (Vec::new(), Vec::new());
-    for (mic, system) in energy[0].iter().zip(&energy[1]) {
-        if *system >= power(SPEECH_DB) {
-            talking.push(*mic);
-        } else {
-            quiet.push(*mic);
-        }
-    }
-    if talking.len() < ECHO_FRAMES || quiet.is_empty() {
-        return false;
-    }
     let low = |frames: &mut Vec<f64>| {
         let at = frames.len() / 5;
         *frames.select_nth_unstable_by(at, f64::total_cmp).1
     };
-    low(&mut talking) >= low(&mut quiet).max(power(SILENT_DB)) * 10f64.powf(MARGIN_DB / 10.0)
+    let (mut heard, mut rises) = (0, Vec::new());
+    for (mics, systems) in energy[0]
+        .chunks(ECHO_BLOCK_FRAMES)
+        .zip(energy[1].chunks(ECHO_BLOCK_FRAMES))
+    {
+        let (mut talking, mut quiet) = (Vec::new(), Vec::new());
+        for (mic, system) in mics.iter().zip(systems) {
+            if *system >= power(SPEECH_DB) {
+                talking.push(*mic);
+            } else {
+                quiet.push(*mic);
+            }
+        }
+        heard += talking.len();
+        if talking.len() >= FRAMES_PER_SECOND && quiet.len() >= FRAMES_PER_SECOND {
+            rises.push(low(&mut talking) / low(&mut quiet).max(power(SILENT_DB)));
+        }
+    }
+    if heard < ECHO_FRAMES || rises.is_empty() {
+        return false;
+    }
+    // The lower middle one: a missed echo only loses the fix.
+    let middle = (rises.len() - 1) / 2;
+    *rises.select_nth_unstable_by(middle, f64::total_cmp).1 >= 10f64.powf(MARGIN_DB / 10.0)
 }
 
 /// How much louder than the call's own sound its echo is on the mic, in dB: a low value (the
@@ -508,6 +524,22 @@ mod tests {
         assert!(attribute_words(&mut hosted, &energy, true));
         // 1.0.4's rule, word for word: the other side only where it is 6 dB over the mic.
         assert_eq!(channels(&hosted), [1, 1, 0, 0]);
+    }
+
+    #[test]
+    fn a_room_that_grows_louder_as_the_call_starts_is_not_echo() {
+        // Headphones. Five quiet minutes, then the call, and a fan reaches the mic.
+        let mut energy = [vec![level(-62.0); 30_000], vec![0.0; 30_000]];
+        energy[0].extend(vec![level(-50.0); 6000]);
+        energy[1].extend(vec![level(-55.0); 6000]);
+        for from in (30_000..36_000).step_by(1000) {
+            energy[1][from..from + 300].fill(level(-25.0));
+        }
+        energy[0][30_330..30_360].fill(level(-47.0));
+        let mut hosted = response(vec![said("Right.", 302.6, 0), said("so.", 303.3, 0)]);
+        assert!(attribute_words(&mut hosted, &energy, true));
+        // The guest's word, then the user's soft one, as 1.0.4 has it.
+        assert_eq!(channels(&hosted), [1, 0]);
     }
 
     #[test]
