@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use super::{
     data,
     export::{self, ExportOptions, Format},
+    getting_started,
     storage::PreparedMove,
 };
 
@@ -1990,4 +1991,176 @@ async fn imported_word_lists_are_stored_compact() {
     assert_eq!(words(ids[0].clone()).await, "[]");
     assert_eq!(words(ids[1].clone()).await, r#"[{"text":"hi"}]"#);
     runtime.shutdown().await.unwrap();
+}
+
+async fn sql(runtime: &RuntimeHandle, statement: &'static str) {
+    runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute(statement.into(), vec![])
+                .await
+                .map_err(|error| ServiceError::Failed(error.to_string().into()))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+}
+
+const SPOKEN: &str = "INSERT INTO transcripts (id, session_id, started_at_ms, words_json) SELECT 'spoken', id, 1, '[{\"text\":\"hi\"}]' FROM sessions WHERE id = 'own'";
+
+#[tokio::test]
+async fn a_new_setup_gets_the_card_and_a_recording_in_the_welcome_note_counts() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = runtime(root.path()).await;
+    assert_eq!(getting_started::load(&runtime).await.unwrap(), None);
+    data::complete_onboarding(&runtime).await.unwrap();
+    // The note alone ticks nothing.
+    let card = getting_started::load(&runtime)
+        .await
+        .unwrap()
+        .expect("a card");
+    assert_eq!(card.done(), 0, "{card:?}");
+    assert!(card.reminds);
+    sql(
+        &runtime,
+        "INSERT INTO app_settings (id, value_json) VALUES ('notification_event', 'false')",
+    )
+    .await;
+    assert!(
+        !getting_started::load(&runtime)
+            .await
+            .unwrap()
+            .unwrap()
+            .reminds
+    );
+    sql(&runtime, "INSERT INTO transcripts (id, session_id, started_at_ms, words_json) SELECT 'w', id, 1, '[{\"text\":\"hi\"}]' FROM sessions").await;
+    assert!(
+        getting_started::load(&runtime)
+            .await
+            .unwrap()
+            .unwrap()
+            .recorded
+    );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_library_from_before_never_gets_the_card() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = runtime(root.path()).await;
+    sql(
+        &runtime,
+        "INSERT INTO sessions (id, title) VALUES ('own', 'Weekly sync')",
+    )
+    .await;
+    data::complete_onboarding(&runtime).await.unwrap();
+    assert_eq!(getting_started::load(&runtime).await.unwrap(), None);
+    runtime.shutdown().await.unwrap();
+}
+
+/// What 1.0.4 left behind once setup was done, with every note deleted or thrown away since.
+#[tokio::test]
+async fn setup_run_again_on_an_older_library_brings_no_card() {
+    for before in [
+        "INSERT INTO app_settings (id, value_json) VALUES ('onboarding_needed', 'false')",
+        "INSERT INTO sessions (id, title, deleted_at) VALUES ('own', 'Old', '2026-12-01T00:00:00Z')",
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = runtime(root.path()).await;
+        sql(&runtime, before).await;
+        data::complete_onboarding(&runtime).await.unwrap();
+        assert_eq!(
+            getting_started::load(&runtime).await.unwrap(),
+            None,
+            "{before}"
+        );
+        runtime.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn steps_tick_from_the_database_and_only_the_calendar_unticks() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = runtime(root.path()).await;
+    data::complete_onboarding(&runtime).await.unwrap();
+    let load = || async { getting_started::load(&runtime).await.unwrap().unwrap() };
+    sql(
+        &runtime,
+        "INSERT INTO calendars (id, provider) VALUES ('c', 'apple')",
+    )
+    .await;
+    sql(&runtime, "UPDATE calendars SET enabled = 1 WHERE id = 'c'").await;
+    sql(
+        &runtime,
+        "INSERT INTO sessions (id, title) VALUES ('own', 'Test')",
+    )
+    .await;
+    sql(&runtime, SPOKEN).await;
+    let card = load().await;
+    assert!(card.calendar && card.recorded && !card.met, "{card:?}");
+    // The app's own disconnect.
+    crate::workspace::calendar_accounts::disconnect_apple_calendars(&runtime)
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    sql(
+        &runtime,
+        "UPDATE sessions SET deleted_at = '2026-12-28T00:00:00Z' WHERE id = 'own'",
+    )
+    .await;
+    let card = load().await;
+    assert!(!card.calendar && card.recorded, "{card:?}");
+    getting_started::mark_shared(&runtime, getting_started::Shared::Ready)
+        .await
+        .unwrap();
+    assert_eq!(load().await.shared, Some(getting_started::Shared::Ready));
+    getting_started::mark_shared(&runtime, getting_started::Shared::Sent)
+        .await
+        .unwrap();
+    getting_started::mark_shared(&runtime, getting_started::Shared::Ready)
+        .await
+        .unwrap();
+    assert_eq!(load().await.shared, Some(getting_started::Shared::Sent));
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn hidden_or_finished_the_card_is_gone_for_good() {
+    for hide in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let first = runtime(root.path()).await;
+        data::complete_onboarding(&first).await.unwrap();
+        if hide {
+            getting_started::hide(&first).await.unwrap();
+        } else {
+            sql(&first, "INSERT INTO calendars (id) VALUES ('c')").await;
+            sql(&first, "UPDATE calendars SET enabled = 1").await;
+            sql(
+                &first,
+                "INSERT INTO sessions (id, title, event_id) VALUES ('own', 'Review', 'e1')",
+            )
+            .await;
+            sql(&first, SPOKEN).await;
+            getting_started::mark_shared(&first, getting_started::Shared::Sent)
+                .await
+                .unwrap();
+        }
+        assert_eq!(getting_started::load(&first).await.unwrap(), None, "{hide}");
+        first.shutdown().await.unwrap();
+        let reopened = runtime(root.path()).await;
+        // A later share or a disconnected calendar doesn't bring it back.
+        sql(&reopened, "UPDATE calendars SET enabled = 0").await;
+        getting_started::mark_shared(&reopened, getting_started::Shared::Ready)
+            .await
+            .unwrap();
+        assert_eq!(
+            getting_started::load(&reopened).await.unwrap(),
+            None,
+            "{hide}"
+        );
+        reopened.shutdown().await.unwrap();
+    }
 }

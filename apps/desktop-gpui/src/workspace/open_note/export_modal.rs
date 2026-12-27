@@ -505,6 +505,12 @@ impl ExportModal {
                             ],
                         );
                         this.persist(settings.as_ref(), &submitted);
+                        let runtime = this.runtime.clone();
+                        cx.spawn(async move |_, _| {
+                            use crate::product::local::getting_started::{Shared, mark_shared};
+                            let _ = mark_shared(&runtime, Shared::Ready).await;
+                        })
+                        .detach();
                         this.phase = ExportModalPhase::Ready {
                             settings: pending_settings.or(settings),
                             edited,

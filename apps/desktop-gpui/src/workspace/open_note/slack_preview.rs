@@ -156,8 +156,16 @@ impl SlackPreview {
         };
         self.sending = true;
         cx.notify();
+        let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let result = reply.receive().await;
+            if matches!(result, Ok(Delivery::Sent)) {
+                let _ = crate::product::local::getting_started::mark_shared(
+                    &runtime,
+                    crate::product::local::getting_started::Shared::Sent,
+                )
+                .await;
+            }
             // Told through the app: the answer matters even if this window is already gone.
             cx.update(|cx| match &result {
                 Ok(Delivery::Sent) => toasts::success(

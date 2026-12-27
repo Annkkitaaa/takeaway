@@ -52,6 +52,8 @@ pub struct WorkspaceView {
     pub(super) runtime: RuntimeHandle,
     pub(super) focus: FocusHandle,
     pub(super) library: Entity<LibraryView>,
+    /// The getting started card on Home, while there is one.
+    pub(super) getting_started: Option<crate::product::local::getting_started::Card>,
     pub(super) action_items: Entity<super::action_items::ActionItemsView>,
     pub(super) note: Entity<NoteView>,
     pub(super) picker: Entity<NotePicker>,
@@ -351,6 +353,7 @@ impl WorkspaceView {
             runtime: context.runtime,
             focus,
             library,
+            getting_started: None,
             action_items,
             note,
             picker,
@@ -887,6 +890,10 @@ impl WorkspaceView {
     fn apply_navigation(&mut self, intent: Navigate, cx: &mut Context<Self>) {
         match intent {
             Navigate::Open(route, new_slot) => {
+                // Back on Home, after recording or sharing.
+                if route == Route::Empty {
+                    self.load_getting_started(cx);
+                }
                 if let Some(view) = route.analytics_view() {
                     crate::telemetry::track("tab_opened", &[("view", serde_json::json!(view))]);
                 }
@@ -1061,9 +1068,11 @@ impl WorkspaceView {
                 Err(error) => Err(error),
             };
             let _ = this.update(cx, |this, cx| match result {
-                Ok(events) => this
-                    .library
-                    .update(cx, |library, cx| library.set_events(events, cx)),
+                Ok(events) => {
+                    this.library
+                        .update(cx, |library, cx| library.set_events(events, cx));
+                    this.load_getting_started(cx);
+                }
                 Err(desktop_runtime::ServiceError::Cancelled) => {}
                 Err(error) => this.set_status(format!("Calendar events failed: {error}"), cx),
             });
@@ -1172,6 +1181,7 @@ impl WorkspaceView {
         result: desktop_runtime::Result<LibraryPage>,
         cx: &mut Context<Self>,
     ) {
+        self.load_getting_started(cx);
         match result {
             Ok(page) => {
                 if self.page.as_ref().is_some_and(|previous| {

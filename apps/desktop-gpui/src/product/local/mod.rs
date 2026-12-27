@@ -2,6 +2,7 @@ pub mod calendar;
 pub mod connections;
 pub mod connections_view;
 pub mod data;
+pub mod getting_started;
 pub mod developers;
 pub mod developers_view;
 pub mod export;

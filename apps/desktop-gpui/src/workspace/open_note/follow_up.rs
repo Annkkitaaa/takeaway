@@ -1,5 +1,6 @@
 //! The header's Share button: the follow-up email, Slack and Zapier. Each carries the clean notes and next steps, never the transcript or My notes.
 
+use crate::product::local::getting_started::{self, Shared};
 use std::{cell::Cell, rc::Rc};
 
 use desktop_runtime::{Result, SessionId};
@@ -127,6 +128,22 @@ impl NoteView {
         let export = self.export.as_ref().map(|(modal, _)| modal.clone().into());
         let slack = self.slack.as_ref().map(|(modal, _)| modal.clone().into());
         export.into_iter().chain(slack)
+    }
+
+    pub(in crate::workspace) fn share_when_open(&mut self, id: desktop_runtime::SessionId) {
+        self.share_on_open = Some(id);
+    }
+
+    pub(super) fn share_if_asked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let showing = self.current.as_ref().map(|open| &open.summary.id);
+        if self.share_on_open.is_some()
+            && showing == self.share_on_open.as_ref()
+            && !self.details_pending()
+        {
+            self.share_on_open = None;
+            // The button's place is known only once it has been painted.
+            cx.defer_in(window, |this, window, cx| this.open_share(window, cx));
+        }
     }
 
     fn open_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -295,6 +312,7 @@ impl NoteView {
         else {
             return;
         };
+        let runtime = self.runtime.clone();
         cx.spawn(async move |_, cx| {
             let Ok((emails, steps)) = load.receive().await else {
                 cx.update(|cx| toasts::error("Couldn't open the email draft", cx));
@@ -322,6 +340,7 @@ impl NoteView {
                 }
                 cx.open_url(&draft.url);
             });
+            let _ = getting_started::mark_shared(&runtime, Shared::Ready).await;
         })
         .detach();
     }
@@ -615,6 +634,72 @@ mod tests {
         assert_eq!(note.read_with(cx, |note, _| note.share.index), Some(2));
         cx.simulate_keystrokes("enter");
         assert!(note.read_with(cx, |note, _| note.tab_menu.is_none()));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn share_asked_from_home_opens_at_its_button_and_is_forgotten_for_another_note(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        futures::executor::block_on(
+            runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO sessions(id,title) VALUES ('s','Sync'),('o','Other')"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(crate::workspace::mutations::failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        let show = |id: &'static str, cx: &mut gpui::VisualTestContext| {
+            note.update(cx, |note, cx| note.open(SessionId(id.into()), cx));
+            for _ in 0..2_000 {
+                cx.run_until_parked();
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                cx.run_until_parked();
+                if note.read_with(cx, |note, _| {
+                    note.current
+                        .as_ref()
+                        .is_some_and(|open| open.summary.id.0.as_ref() == id)
+                        && !note.details_pending()
+                }) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let menu = |cx: &mut gpui::VisualTestContext| {
+            note.read_with(cx, |note, _| note.tab_menu.is_some())
+        };
+
+        note.update(cx, |note, _| note.share_when_open(SessionId("s".into())));
+        show("s", cx);
+        assert!(menu(cx));
+        assert!(note.read_with(cx, |note, _| note.share.at.get() != Default::default()));
+        note.update(cx, |note, _| note.tab_menu = None);
+
+        // Asked for one note, then another opened: the menu never turns up by itself.
+        note.update(cx, |note, _| note.share_when_open(SessionId("s".into())));
+        show("o", cx);
+        show("s", cx);
+        assert!(!menu(cx));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

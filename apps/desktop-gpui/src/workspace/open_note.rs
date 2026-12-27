@@ -73,6 +73,8 @@ use export_modal::{ExportEvent, ExportModal};
 use meeting_info::{MeetingInfo, MeetingInfoEvent};
 
 pub struct NoteView {
+    /// Share opens by itself once this note shows.
+    share_on_open: Option<SessionId>,
     runtime: RuntimeHandle,
     title: Entity<TextInput>,
     current: Option<Arc<OpenSession>>,
@@ -600,6 +602,7 @@ impl NoteView {
             },
         );
         Self {
+            share_on_open: None,
             runtime,
             title,
             current: None,
@@ -1039,6 +1042,9 @@ impl NoteView {
     }
 
     pub fn open(&mut self, id: SessionId, cx: &mut Context<Self>) {
+        if self.share_on_open.as_ref() != Some(&id) {
+            self.share_on_open = None;
+        }
         if self.has_unsaved_title(cx) {
             self.message = "Save or restore your title before changing notes.".into();
             cx.notify();
@@ -3610,6 +3616,7 @@ impl Render for NoteView {
             return gate;
         }
         self.refresh_details_lock(cx);
+        self.share_if_asked(window, cx);
         let colors = theme(window);
         let compact_header = self.compact_header;
         let entity = cx.entity().downgrade();

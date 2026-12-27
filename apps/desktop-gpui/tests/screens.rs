@@ -31,6 +31,8 @@ use gpui::{
 
 #[path = "screens/coming.rs"]
 mod coming;
+#[path = "screens/getting_started.rs"]
+mod getting_started;
 const WINDOW: (f32, f32) = (1080., 720.);
 
 fn main() {
@@ -103,6 +105,10 @@ fn main() {
     chat(&mut cx, window, |chat, window, cx| {
         chat.event(ChatEvent::Close, window, cx)
     });
+    if std::env::var("TAKEAWAY_SCREENS_ONLY").as_deref() == Ok("getting-started") {
+        getting_started::capture_card(&mut cx, window, &runtime, &out);
+        return;
+    }
     seed(&runtime, &out);
     settle(&mut cx);
     if coming::only_one_scene(&mut cx, window, &runtime, &out) {
