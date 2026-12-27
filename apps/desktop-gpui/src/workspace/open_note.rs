@@ -1077,6 +1077,7 @@ impl NoteView {
                 match result {
                     Ok(session) => {
                         if this.has_unsaved_title(cx) || this.has_unsaved_summary(cx) {
+                            this.share_on_open = None;
                             this.message =
                                 "The note changed while opening another. Save or restore it first."
                                     .into();

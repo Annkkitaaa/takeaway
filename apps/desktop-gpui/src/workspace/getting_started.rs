@@ -399,6 +399,7 @@ mod tests {
     use super::*;
     use crate::contracts::LaneContext;
     use crate::product::local::getting_started::Card;
+    use crate::workspace::shell::Navigate;
     use desktop_runtime::{RuntimeHandle, SessionId};
     use gpui::AppContext as _;
 
@@ -506,15 +507,47 @@ mod tests {
             workspace.open_route(Route::Empty, false, cx);
             assert!(!workspace.note.read(cx).share_asked());
         });
+        // Share, then Back before the note has loaded.
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_route(Route::Calendar, false, cx);
+            workspace.getting_started_act(Act::Share(SessionId("s".into())), cx);
+            assert!(workspace.note.read(cx).share_asked());
+            workspace.navigate(Navigate::History(false), cx);
+            assert!(!workspace.note.read(cx).share_asked());
+            workspace.open_route(Route::Empty, false, cx);
+        });
+        let wait = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..100 {
+                cx.run_until_parked();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        // Stop pressed with Home already open: the tick shows where the person is.
+        wait(cx);
+        let recorded = |workspace: &WorkspaceView| {
+            workspace
+                .getting_started
+                .as_ref()
+                .is_some_and(|card| card.recorded)
+        };
+        workspace.update(cx, |workspace, _| assert!(!recorded(workspace)));
+        let session = SessionId("s".into());
+        futures::executor::block_on(crate::product::local::getting_started::mark_recorded(
+            &runtime, &session, "", true,
+        ))
+        .unwrap();
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_recording(session.clone(), true, cx);
+            workspace.set_recording(session.clone(), false, cx);
+        });
+        wait(cx);
+        workspace.update(cx, |workspace, _| assert!(recorded(workspace)));
         // A read on its way when Hide is pressed doesn't bring the card back.
         workspace.update(cx, |workspace, cx| {
             workspace.load_getting_started(cx);
             workspace.hide_getting_started(cx);
         });
-        for _ in 0..100 {
-            cx.run_until_parked();
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        wait(cx);
         workspace.update(cx, |workspace, _| {
             assert_eq!(workspace.getting_started, None)
         });

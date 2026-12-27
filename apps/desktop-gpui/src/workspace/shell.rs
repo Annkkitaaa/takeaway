@@ -656,6 +656,8 @@ impl WorkspaceView {
             self.recording.insert(id);
         } else {
             self.recording.remove(&id);
+            // Stop can be pressed with Home already open. The tick is saved by now.
+            self.load_getting_started(cx);
         }
         cx.notify();
     }
@@ -892,10 +894,6 @@ impl WorkspaceView {
     fn apply_navigation(&mut self, intent: Navigate, cx: &mut Context<Self>) {
         match intent {
             Navigate::Open(route, new_slot) => {
-                // Share was asked for a note that is no longer where the person is going.
-                if !matches!(route, Route::Session(_)) {
-                    self.note.update(cx, |note, _| note.share_when_open(None));
-                }
                 // Back on Home, after recording or sharing.
                 if route == Route::Empty {
                     self.load_getting_started(cx);
@@ -925,6 +923,10 @@ impl WorkspaceView {
             .map(|tab| tab.route.clone())
             .unwrap_or(Route::Empty);
         self.sidebar.set_route(&route);
+        // Share was asked for a note that is no longer where the person is going.
+        if !matches!(route, Route::Session(_)) {
+            self.note.update(cx, |note, _| note.share_when_open(None));
+        }
         self.chat
             .update(cx, |chat, cx| chat.set_route(route.clone(), cx));
         self.library.update(cx, |library, cx| {
