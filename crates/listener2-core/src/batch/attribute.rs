@@ -17,7 +17,8 @@ const FRAME_SAMPLES: usize = TARGET_SAMPLE_RATE as usize / FRAMES_PER_SECOND;
 /// both sides. A word moves to the system side when it is this much louder there,
 /// or when the mic is no more than this above the echo to expect.
 const MARGIN_DB: f64 = 6.0;
-/// A mic quieter than this holds nobody's voice, so it never wins a word of a call.
+/// A side quieter than this is silent. A silent mic never wins a word the call is heard on, and
+/// a silent call takes no word from the mic.
 const SILENT_DB: f64 = -60.0;
 /// The user's own voice; echo left after cancellation mostly stays under it.
 const SPEECH_DB: f64 = -45.0;
@@ -145,12 +146,14 @@ fn attribute_words(
                 && echo_gain.is_some_and(|gain| mic - system < gain + MARGIN_DB);
             let louder_system = echo || system - mic >= MARGIN_DB;
             let clearly_mic = !echo && mic >= SPEECH_DB && mic - system >= MARGIN_DB;
+            let call_sounds = system >= SILENT_DB;
             (
                 word,
                 louder_system,
-                mic < SILENT_DB,
+                mic < SILENT_DB && call_sounds,
                 clearly_mic,
                 mic >= SPEECH_DB,
+                call_sounds,
             )
         })
         .collect();
@@ -186,13 +189,16 @@ fn attribute_words(
     true
 }
 
-/// `(word, on the system side, silent mic, clearly the mic, the mic is speaking)`
-type Side<'a> = (&'a mut Word, bool, bool, bool, bool);
+/// `(word, on the system side, silent mic under a louder call, clearly the mic, the mic is
+/// speaking, the call makes sound)`
+type Side<'a> = (&'a mut Word, bool, bool, bool, bool, bool);
 
 fn join_sentence(sides: &mut [Side<'_>], word: usize, neighbour: usize) {
     let (this, other) = (&sides[word], &sides[neighbour]);
     let gap = (this.0.start - other.0.end).max(other.0.start - this.0.end);
-    if !this.3 && other.1 && this.0.speaker == other.0.speaker && gap <= SENTENCE_GAP_SECS {
+    // Echo can be louder on the mic than the call's own sound, so sound at all is enough here.
+    if this.5 && !this.3 && other.1 && this.0.speaker == other.0.speaker && gap <= SENTENCE_GAP_SECS
+    {
         sides[word].1 = true;
     }
 }
@@ -373,7 +379,7 @@ mod tests {
     #[test]
     fn echo_in_the_other_sides_sentence_stays_with_it() {
         // Echo as loud as the system side on the first, a middle and the last word,
-        // then a word where both sides are silent.
+        // then a word where both sides are silent, which stays where it was said.
         let energy = call(&[(1.0, 1.3, -30.0), (1.8, 2.1, -30.0), (2.6, 2.9, -30.0)]);
         let mut hosted = response(vec![
             said("The", 1.0, 0),
@@ -384,7 +390,7 @@ mod tests {
             said("about", 4.0, 0),
         ]);
         assert!(attribute_words(&mut hosted, &energy, true));
-        assert_eq!(channels(&hosted), [1; 6]);
+        assert_eq!(channels(&hosted), [1, 1, 1, 1, 1, 0]);
     }
 
     #[test]
@@ -406,6 +412,46 @@ mod tests {
             assert!(attribute_words(&mut hosted, &energy, true));
             assert_eq!(channels(&hosted), [SYSTEM_CHANNEL; 5]);
         }
+    }
+
+    #[test]
+    fn echo_louder_on_the_mic_than_in_the_call_does_not_cut_a_sentence() {
+        let energy = call(&[(1.8, 2.1, -25.0)]);
+        let mut hosted = response(vec![
+            said("The", 1.0, 0),
+            said("notes", 1.4, 0),
+            said("are", 1.8, 0),
+            said("done", 2.2, 0),
+        ]);
+        assert!(attribute_words(&mut hosted, &energy, true));
+        assert_eq!(channels(&hosted), [SYSTEM_CHANNEL; 4]);
+    }
+
+    #[test]
+    fn a_quiet_sentence_end_over_a_silent_call_stays_the_users() {
+        // The guest stops at 3 s. The user's sentence trails off under -60 dB, and another
+        // trails off above it right after a word the provider gave the same number.
+        let energy = call(&[(3.5, 3.8, -30.0), (3.9, 4.2, -65.0)]);
+        let mut hosted = response(vec![
+            said("Right.", 2.6, 0),
+            said("about", 3.5, 1),
+            said("it.", 3.9, 1),
+        ]);
+        assert!(attribute_words(&mut hosted, &energy, true));
+        assert_eq!(channels(&hosted), [1, 0, 0]);
+
+        let energy = call(&[(3.3, 3.6, -52.0)]);
+        let mut one_number = response(vec![said("Right.", 2.6, 0), said("so.", 3.3, 0)]);
+        assert!(attribute_words(&mut one_number, &energy, true));
+        assert_eq!(channels(&one_number), [1, 0]);
+    }
+
+    #[test]
+    fn a_word_timed_past_the_end_of_the_sound_stays_the_users() {
+        let energy = call(&[]);
+        let mut hosted = response(vec![said("The", 1.0, 0), said("bye", 6.0, 1)]);
+        assert!(attribute_words(&mut hosted, &energy, true));
+        assert_eq!(channels(&hosted), [1, 0]);
     }
 
     #[test]
