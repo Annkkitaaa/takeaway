@@ -53,13 +53,16 @@ fn done(title: SharedString) -> Step {
 impl WorkspaceView {
     /// Reads the card again; called when the library, the calendar or the route changes.
     pub(super) fn load_getting_started(&mut self, cx: &mut Context<Self>) {
+        // A read that started before a later one, or before Hide, is out of date.
+        self.getting_started_read += 1;
+        let read = self.getting_started_read;
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let Ok(card) = getting_started::load(&runtime).await else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                if this.getting_started != card {
+                if this.getting_started_read == read && this.getting_started != card {
                     this.getting_started = card;
                     cx.notify();
                 }
@@ -70,6 +73,7 @@ impl WorkspaceView {
 
     fn hide_getting_started(&mut self, cx: &mut Context<Self>) {
         self.getting_started = None;
+        self.getting_started_read += 1;
         cx.notify();
         let runtime = self.runtime.clone();
         cx.spawn(async move |_, _| {
@@ -211,7 +215,7 @@ impl WorkspaceView {
             // Asked only when the note will open, so the menu can't turn up later.
             Act::Share(id) if self.can_navigate(cx) => {
                 self.note
-                    .update(cx, |note, _| note.share_when_open(id.clone()));
+                    .update(cx, |note, _| note.share_when_open(Some(id.clone())));
                 self.open_session(id, cx);
             }
             Act::Share(_) => {}

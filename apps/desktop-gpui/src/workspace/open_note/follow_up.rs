@@ -130,8 +130,8 @@ impl NoteView {
         export.into_iter().chain(slack)
     }
 
-    pub(in crate::workspace) fn share_when_open(&mut self, id: desktop_runtime::SessionId) {
-        self.share_on_open = Some(id);
+    pub(in crate::workspace) fn share_when_open(&mut self, id: Option<desktop_runtime::SessionId>) {
+        self.share_on_open = id;
     }
 
     pub(super) fn share_if_asked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -689,17 +689,28 @@ mod tests {
             note.read_with(cx, |note, _| note.tab_menu.is_some())
         };
 
-        note.update(cx, |note, _| note.share_when_open(SessionId("s".into())));
+        note.update(cx, |note, _| {
+            note.share_when_open(Some(SessionId("s".into())))
+        });
         show("s", cx);
         assert!(menu(cx));
         assert!(note.read_with(cx, |note, _| note.share.at.get() != Default::default()));
         note.update(cx, |note, _| note.tab_menu = None);
 
         // Asked for one note, then another opened: the menu never turns up by itself.
-        note.update(cx, |note, _| note.share_when_open(SessionId("s".into())));
+        note.update(cx, |note, _| {
+            note.share_when_open(Some(SessionId("s".into())))
+        });
         show("o", cx);
         show("s", cx);
         assert!(!menu(cx));
+
+        // Nor after an open that failed.
+        note.update(cx, |note, _| {
+            note.share_when_open(Some(SessionId("gone".into())))
+        });
+        show("gone", cx);
+        assert!(note.read_with(cx, |note, _| note.share_on_open.is_none()));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

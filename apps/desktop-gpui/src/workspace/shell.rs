@@ -54,6 +54,7 @@ pub struct WorkspaceView {
     pub(super) library: Entity<LibraryView>,
     /// The getting started card on Home, while there is one.
     pub(super) getting_started: Option<crate::product::local::getting_started::Card>,
+    pub(super) getting_started_read: u64,
     pub(super) action_items: Entity<super::action_items::ActionItemsView>,
     pub(super) note: Entity<NoteView>,
     pub(super) picker: Entity<NotePicker>,
@@ -354,6 +355,7 @@ impl WorkspaceView {
             focus,
             library,
             getting_started: None,
+            getting_started_read: 0,
             action_items,
             note,
             picker,
@@ -890,6 +892,10 @@ impl WorkspaceView {
     fn apply_navigation(&mut self, intent: Navigate, cx: &mut Context<Self>) {
         match intent {
             Navigate::Open(route, new_slot) => {
+                // Share was asked for a note that is no longer where the person is going.
+                if !matches!(route, Route::Session(_)) {
+                    self.note.update(cx, |note, _| note.share_when_open(None));
+                }
                 // Back on Home, after recording or sharing.
                 if route == Route::Empty {
                     self.load_getting_started(cx);

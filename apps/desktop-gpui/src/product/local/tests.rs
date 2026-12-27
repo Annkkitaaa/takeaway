@@ -2008,6 +2008,12 @@ async fn sql(runtime: &RuntimeHandle, statement: &'static str) {
         .unwrap();
 }
 
+async fn captured(runtime: &RuntimeHandle, session: &str) {
+    getting_started::mark_captured(runtime, &desktop_runtime::SessionId(session.into()))
+        .await
+        .unwrap();
+}
+
 const SPOKEN: &str = "INSERT INTO transcripts (id, session_id, started_at_ms, words_json) SELECT 'spoken', id, 1, '[{\"text\":\"hi\"}]' FROM sessions WHERE id = 'own'";
 
 #[tokio::test]
@@ -2036,6 +2042,8 @@ async fn a_new_setup_gets_the_card_and_a_recording_in_the_welcome_note_counts() 
             .reminds
     );
     sql(&runtime, "INSERT INTO transcripts (id, session_id, started_at_ms, words_json) SELECT 'w', id, 1, '[{\"text\":\"hi\"}]' FROM sessions").await;
+    let welcome = data::complete_onboarding(&runtime).await.unwrap();
+    captured(&runtime, &welcome.0).await;
     assert!(
         getting_started::load(&runtime)
             .await
@@ -2098,6 +2106,9 @@ async fn steps_tick_from_the_database_and_only_the_calendar_unticks() {
     )
     .await;
     sql(&runtime, SPOKEN).await;
+    // An uploaded file looks the same in the database and ticks nothing.
+    assert!(!load().await.recorded);
+    captured(&runtime, "own").await;
     let card = load().await;
     assert!(card.calendar && card.recorded && !card.met, "{card:?}");
     // The app's own disconnect.
@@ -2144,6 +2155,7 @@ async fn hidden_or_finished_the_card_is_gone_for_good() {
             )
             .await;
             sql(&first, SPOKEN).await;
+            captured(&first, "own").await;
             getting_started::mark_shared(&first, getting_started::Shared::Sent)
                 .await
                 .unwrap();

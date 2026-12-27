@@ -46,11 +46,13 @@ impl Card {
     }
 }
 
-/// A transcript with words of a recording made here, the welcome note included: its own text
-/// asks people to record in it.
+/// A transcript with words in a note this Mac recorded, the welcome note included: its own text
+/// asks people to record in it. An uploaded file is saved like a recording, hence the mark.
 const RECORDING: &str = "SELECT 1 AS found FROM transcripts t JOIN sessions s ON s.id = t.session_id AND s.deleted_at IS NULL \
     WHERE t.deleted_at IS NULL AND octet_length(t.words_json) > 2 \
-    AND COALESCE(t.source, '') NOT IN ('import', 'subtitle_import')";
+    AND COALESCE(t.source, '') NOT IN ('import', 'subtitle_import') \
+    AND EXISTS (SELECT 1 FROM app_settings g, json_each(g.value_json) k \
+        WHERE g.id = 'getting_started' AND k.key = 'captured:' || t.session_id)";
 
 const SHAREABLE: &str = "SELECT s.id FROM sessions s JOIN session_documents d ON d.session_id = s.id \
     AND d.deleted_at IS NULL AND d.kind = 'summary' \
@@ -168,6 +170,16 @@ async fn update(
         })?
         .receive()
         .await
+}
+
+/// This Mac started recording into a note.
+pub async fn mark_captured(runtime: &RuntimeHandle, session: &SessionId) -> Result<()> {
+    update(
+        runtime,
+        "json_set(value_json, '$.\"captured:' || ? || '\"', json('true'))",
+        vec![json!(session.0)],
+    )
+    .await
 }
 
 pub async fn hide(runtime: &RuntimeHandle) -> Result<()> {

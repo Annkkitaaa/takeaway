@@ -1048,11 +1048,13 @@ impl NoteView {
         if self.has_unsaved_title(cx) {
             self.message = "Save or restore your title before changing notes.".into();
             cx.notify();
+            self.share_on_open = None;
             return;
         }
         if self.has_unsaved_summary(cx) {
             self.message = "Save or restore your summary edits before changing notes.".into();
             cx.notify();
+            self.share_on_open = None;
             return;
         }
         self.cancellation.cancel();
@@ -1085,6 +1087,7 @@ impl NoteView {
                         }
                     }
                     Err(error) => {
+                        this.share_on_open = None;
                         this.message = error.to_string();
                         cx.emit(NoteEvent::Failed);
                         cx.notify();
