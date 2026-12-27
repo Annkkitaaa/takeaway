@@ -414,10 +414,10 @@ mod tests {
         energy
     }
 
-    /// Adds 6 s in which the other side talks and `echo` dB of it is on the mic: a speaker call.
+    /// Adds 12 s in which the other side talks and `echo` dB of it is on the mic: a speaker call.
     fn on_speakers(mut energy: [Vec<f64>; 2], echo: f64) -> [Vec<f64>; 2] {
-        energy[0].extend([level(echo); 600]);
-        energy[1].extend([level(-28.0); 600]);
+        energy[0].extend([level(echo); 1200]);
+        energy[1].extend([level(-28.0); 1200]);
         energy
     }
 

@@ -262,9 +262,10 @@ async fn a_guest_of_short_replies_over_several_pieces_stays_one_speaker() {
                 session.clone(),
                 transcript.clone(),
                 chunk,
+                // Only words inside the piece's own stretch of the meeting are saved.
                 vec![Interval {
-                    start: 0,
-                    end: 1000,
+                    start: piece as i64 * 60_000,
+                    end: piece as i64 * 60_000 + 1000,
                 }],
                 &resolver,
             )
