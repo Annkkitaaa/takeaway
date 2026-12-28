@@ -29,11 +29,23 @@ pub(super) fn capture_card(
     let show = |cx: &mut HeadlessAppContext, name: &str| {
         open(cx, window, Route::Calendar);
         open(cx, window, Route::Empty);
-        // A picture meant to show the meeting is worthless without it.
-        if !name.contains("-no-") {
-            assert_meeting(runtime, name);
-        }
         capture(cx, window, out, name);
+        // What Home holds, not what the database has: the two can differ.
+        let titles = cx
+            .update(|cx| {
+                window.update(cx, |root, _, cx| {
+                    root.workspace().read(cx).coming_titles(cx)
+                })
+            })
+            .unwrap();
+        if name.contains("-no-") {
+            assert!(titles.is_empty(), "{name}: Home still holds {titles:?}");
+        } else {
+            assert!(
+                titles.iter().any(|title| title.contains("Priya Raman")),
+                "{name}: Home holds no meeting"
+            );
+        }
     };
     show(cx, "getting-started-tomorrow");
     sql(
@@ -67,6 +79,26 @@ pub(super) fn capture_card(
     zoom_window(cx, any, size(px(WINDOW.0), px(WINDOW.1)), 1.5);
     show(cx, "getting-started-larger-text");
     zoom_window(cx, any, size(px(WINDOW.0), px(WINDOW.1)), 1.);
+    // Removed the way the app removes them: a DELETE without a WHERE tells Home nothing.
+    // Before the narrow picture, which leaves the sidebar closed.
+    sql(
+        runtime,
+        "UPDATE events SET deleted_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE deleted_at IS NULL",
+    );
+    show(cx, "getting-started-no-meeting-ahead");
+    sql(
+        runtime,
+        "UPDATE calendars SET enabled = 0, deleted_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE deleted_at IS NULL",
+    );
+    show(cx, "getting-started-no-calendar");
+    sql(
+        runtime,
+        "UPDATE calendars SET enabled = 1, deleted_at = NULL WHERE id = 'cal-work'",
+    );
+    sql(
+        runtime,
+        "UPDATE events SET deleted_at = NULL WHERE id = 'evt'",
+    );
     cx.update_window(any, |_, window, cx| {
         window.resize(size(px(500.), px(720.)));
         window.bounds_changed(cx);
@@ -78,28 +110,4 @@ pub(super) fn capture_card(
         window.bounds_changed(cx);
     })
     .unwrap();
-    sql(runtime, "DELETE FROM events");
-    show(cx, "getting-started-no-meeting-ahead");
-    sql(runtime, "DELETE FROM calendars");
-    show(cx, "getting-started-no-calendar");
-}
-
-/// The made-up meeting is among those Home is given, by Home's own query.
-fn assert_meeting(runtime: &RuntimeHandle, picture: &str) {
-    let reply = runtime
-        .submit(|services| async move {
-            services
-                .executor
-                .execute(takeaway_db_app::COMING_EVENTS_SQL.into(), vec![])
-                .await
-                .map_err(|error| ServiceError::Failed(error.to_string().into()))
-        })
-        .unwrap();
-    let rows = futures::executor::block_on(reply.receive()).unwrap();
-    assert!(
-        rows.iter().any(|row| row["title"]
-            .as_str()
-            .is_some_and(|title| title.contains("Priya Raman"))),
-        "{picture}: no meeting for Home to show"
-    );
 }

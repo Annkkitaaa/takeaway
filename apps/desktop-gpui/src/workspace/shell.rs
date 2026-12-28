@@ -599,6 +599,13 @@ impl WorkspaceView {
         self.note.read(cx).shown_summary()
     }
 
+    /// The titles of the coming meetings Home holds, for the screen pictures to check.
+    #[doc(hidden)]
+    pub fn coming_titles(&self, cx: &gpui::App) -> Vec<String> {
+        let (events, ..) = self.library.read(cx).upcoming_events();
+        events.iter().map(|event| event.title.to_string()).collect()
+    }
+
     pub fn current_route(&self) -> Route {
         self.navigation
             .current()
