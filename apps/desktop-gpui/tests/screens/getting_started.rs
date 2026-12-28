@@ -17,6 +17,7 @@ pub(super) fn capture_card(
         runtime,
         "INSERT INTO app_settings (id, value_json) VALUES ('getting_started', '{}');
          INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('current_llm_provider', '\"custom\"');
+         INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('calendar_meetings_only', 'false');
          INSERT INTO calendars (id, provider) VALUES ('cal-work', 'apple');
          UPDATE calendars SET enabled = 1;
          INSERT INTO events (id, calendar_id, title, started_at, ended_at, provider) VALUES
