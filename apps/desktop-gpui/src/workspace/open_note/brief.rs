@@ -25,6 +25,7 @@ use crate::{
         ai_view::AiViewServices,
         live::SessionMode,
         model::failure,
+        provider::first_json,
     },
     ui::theme::{Theme, radius},
     workspace::calendar::parse_instant,
@@ -965,7 +966,7 @@ fn partial_json(text: &str) -> Option<Value> {
         for open in stack.iter().rev() {
             repaired.push(if *open == '{' { '}' } else { ']' });
         }
-        if let Ok(value) = serde_json::from_str(&repaired) {
+        if let Some(value) = first_json(&repaired) {
             return Some(value);
         }
         text = &text[..cut.filter(|cut| *cut < text.len())?];
@@ -984,7 +985,7 @@ fn streamed_brief(text: &str) -> String {
 /// The finished brief: the object when it matches the schema, else the fallback that
 /// keeps a Markdown reply with exactly three bullets.
 fn final_brief(text: &str) -> Option<String> {
-    let valid = serde_json::from_str::<Value>(text).ok().filter(|brief| {
+    let valid = first_json(text).filter(|brief| {
         brief["opener"].is_string()
             && brief["bullets"].as_array().is_some_and(|bullets| {
                 (1..=MAX_BRIEF_BULLETS).contains(&bullets.len())
@@ -1455,6 +1456,14 @@ fn brief_editor(editor: &Entity<EditorPane>, generating: bool, cx: &mut gpui::Ap
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stray_brace_after_the_brief_is_ignored_streamed_and_final() {
+        let reply = r#"{"opener":"a","bullets":["b","thread from Nov 30."]}}"#;
+        let expected = "**a**\n\n- b\n- thread from Nov 30.";
+        assert_eq!(final_brief(reply).as_deref(), Some(expected));
+        assert_eq!(streamed_brief(reply), expected);
+    }
 
     #[test]
     fn a_plain_reply_is_read_or_refused_and_never_an_empty_note() {

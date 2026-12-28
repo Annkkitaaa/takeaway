@@ -564,19 +564,34 @@ impl Decoder {
             if tool.id.is_empty() || tool.name.is_empty() {
                 return Err(failure("Incomplete provider tool call."));
             }
+            let input = tool_input(&tool.name, &tool.input)
+                .ok_or_else(|| failure("Invalid tool arguments."))?;
             events.push(ProviderEvent::Tool {
                 call_id: tool.id,
                 name: tool.name,
-                input: serde_json::from_str(if tool.input.is_empty() {
-                    "{}"
-                } else {
-                    &tool.input
-                })
-                .map_err(|_| failure("Invalid tool arguments."))?,
+                input,
             });
         }
         self.finished = true;
         Ok(())
+    }
+}
+
+/// The first whole JSON value of a reply. A model may write more after it, such as a stray `}`.
+pub(crate) fn first_json(text: &str) -> Option<Value> {
+    serde_json::Deserializer::from_str(text)
+        .into_iter()
+        .next()?
+        .ok()
+}
+
+/// A tool call's arguments. The brief's own `json` reply is read up to its end. Chat tools stay
+/// strict: they can change notes, so a garbled request fails instead of being guessed.
+fn tool_input(name: &str, raw: &str) -> Option<Value> {
+    match raw {
+        "" => Some(json!({})),
+        raw if name == "json" => first_json(raw),
+        raw => serde_json::from_str(raw).ok(),
     }
 }
 
@@ -1086,6 +1101,20 @@ mod tests {
                 "{provider}"
             );
         }
+    }
+
+    #[test]
+    fn a_structured_reply_is_read_past_a_stray_brace_and_a_cut_one_is_refused() {
+        let ending = r#"{"opener":"a","bullets":["thread from Nov 30."]}}"#;
+        assert_eq!(
+            tool_input("json", ending).unwrap()["bullets"][0],
+            "thread from Nov 30."
+        );
+        assert_eq!(
+            tool_input("json", r#"{"opener":"a","bullets":["thread"#),
+            None
+        );
+        assert_eq!(tool_input("edit_summary", ending), None);
     }
 
     #[test]
