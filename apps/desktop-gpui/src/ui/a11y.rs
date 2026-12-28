@@ -6,11 +6,11 @@
 //! `aria-label` or its visible text. Nodes without a role are skipped and their children
 //! join the nearest ancestor that has one, so tree order is visual order.
 
-use std::{collections::HashSet, rc::Rc};
+use std::collections::HashSet;
 
 use gpui::{
-    AnyWindowHandle, App, ClickEvent, Context, FocusHandle, Global, KeyDownEvent, MouseButton,
-    Role, SharedString, StatefulInteractiveElement, Toggled, Window, accesskit,
+    AnyWindowHandle, App, ClickEvent, Context, FocusHandle, Global, MouseButton, Role,
+    SharedString, StatefulInteractiveElement, Toggled, Window, accesskit,
 };
 
 #[derive(Default)]
@@ -221,9 +221,8 @@ pub trait Accessible: StatefulInteractiveElement {
         activate: impl Fn(&mut T, &mut gpui::Window, &mut Context<T>) + 'static,
     ) -> Self {
         let mouse_focus = focus.clone();
-        let activate = Rc::new(activate);
-        let click = activate.clone();
-        let key = activate;
+        // No key handler of our own: GPUI already clicks a focused element when Enter or Space
+        // is let go, so one here would press it twice.
         self.track_focus(focus)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 mouse_focus.focus(window, cx);
@@ -232,23 +231,7 @@ pub trait Accessible: StatefulInteractiveElement {
                 if is_window_input_blocked(window, cx) {
                     return;
                 }
-                click(this, window, cx);
-            }))
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                if is_window_input_blocked(window, cx) {
-                    return;
-                }
-                let stroke = &event.keystroke;
-                let should_activate = stroke.key == "enter"
-                    || (stroke.key == "space"
-                        && !stroke.modifiers.control
-                        && !stroke.modifiers.alt
-                        && !stroke.modifiers.platform
-                        && !stroke.modifiers.function);
-                if should_activate {
-                    cx.stop_propagation();
-                    key(this, window, cx);
-                }
+                activate(this, window, cx);
             }))
     }
 
@@ -599,11 +582,20 @@ impl<V: gpui::Render + 'static> TestA11yWindow<V> {
     }
 }
 
+/// A key pressed and let go. `simulate_keystrokes` sends only the press, and GPUI clicks on the
+/// release.
+#[cfg(test)]
+pub(crate) fn press_and_release(cx: &mut gpui::VisualTestContext, key: &str) {
+    cx.simulate_keystrokes(key);
+    let keystroke = gpui::Keystroke::parse(key).unwrap();
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::{Context, FocusHandle, Render, TestAppContext, Window, div, prelude::*, px, size};
 
-    use super::Accessible;
+    use super::{Accessible, press_and_release};
 
     struct Trigger {
         focus: FocusHandle,
@@ -625,7 +617,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn keyboard_activation_invokes_click_on_enter_and_space(cx: &mut TestAppContext) {
+    fn enter_and_space_each_press_a_control_exactly_once(cx: &mut TestAppContext) {
         let (view, cx) = cx.add_window_view(|_, cx| Trigger {
             focus: cx.focus_handle().tab_stop(true),
             activations: 0,
@@ -635,10 +627,10 @@ mod tests {
         let focus = view.read_with(cx, |view, _| view.focus.clone());
         cx.update(|window, cx| focus.focus(window, cx));
 
-        cx.simulate_keystrokes("enter");
+        press_and_release(cx, "enter");
         assert_eq!(view.read_with(cx, |view, _| view.activations), 1);
 
-        cx.simulate_keystrokes("space");
+        press_and_release(cx, "space");
         assert_eq!(view.read_with(cx, |view, _| view.activations), 2);
     }
 }
