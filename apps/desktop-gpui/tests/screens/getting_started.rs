@@ -37,6 +37,21 @@ pub(super) fn capture_card(
             ended_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+35 minutes')",
     );
     show(cx, "getting-started-today");
+    // Three ticks are the most the card shows: with the fourth it goes.
+    sql(
+        runtime,
+        "UPDATE app_settings SET value_json = '{\"recorded\":true,\"shared\":\"ready\"}' WHERE id = 'getting_started'",
+    );
+    show(cx, "getting-started-three-done");
+    sql(
+        runtime,
+        "UPDATE app_settings SET value_json = '{\"recorded\":true,\"shared\":\"ready\",\"met\":true}' WHERE id = 'getting_started'",
+    );
+    show(cx, "getting-started-all-done");
+    sql(
+        runtime,
+        "UPDATE app_settings SET value_json = '{}' WHERE id = 'getting_started'",
+    );
     sql(
         runtime,
         "UPDATE events SET title = 'Quarterly planning with Priya Raman, Jonas Weber and the whole product and \

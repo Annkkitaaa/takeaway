@@ -134,6 +134,7 @@ impl NoteView {
         self.share_on_open = id;
     }
 
+    #[cfg(test)]
     pub(in crate::workspace) fn share_asked(&self) -> bool {
         self.share_on_open.is_some()
     }
