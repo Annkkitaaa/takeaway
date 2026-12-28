@@ -751,13 +751,15 @@ Rules:
 - Do not write a recap and then a preview. Each topic appears once.
 - Do not restate the calendar title, time, location, or attendee list.
 - Every name and fact must come from the notes. If it is not there, omit it.
+- The user message gives today's date. Never write of an older meeting's date as today or as coming. When a date matters, give the date of the meeting the fact comes from.
+- Say something is still open only if the newest meeting note that mentions it says so. Do not guess what happened since.
 {rule}",
         rule = takeaway_template_app::MEETING_TEXT_RULE.trim()
     )
 }
 
 /// The brief's user prompt: the upcoming meeting and the facts of recent ones.
-fn user_prompt(event: &BriefEvent, notes: &[&PastNote]) -> String {
+fn user_prompt(event: &BriefEvent, notes: &[&PastNote], today: &str) -> String {
     let title = match event.title.trim() {
         "" => "Untitled",
         title => title,
@@ -769,6 +771,8 @@ fn user_prompt(event: &BriefEvent, notes: &[&PastNote]) -> String {
         .join(" – ");
     let mut prompt = format!(
         "Write a new brief from these notes only. Cover at most three threads. Do not write a recap list and a separate upcoming list. Use the upcoming meeting only to know who and what this is — do not dump those fields into the brief.
+
+Today's date: {today}
 
 # Upcoming meeting
 
@@ -1028,7 +1032,7 @@ pub(super) async fn generate(
             "meeting_brief",
             session,
             system_prompt(&language),
-            user_prompt(event, notes),
+            user_prompt(event, notes, &Local::now().format("%b %-d, %Y").to_string()),
             Some(Structured {
                 schema: schema(),
                 max_tokens: BRIEF_MAX_OUTPUT_TOKENS,
@@ -1485,6 +1489,46 @@ mod tests {
     fn the_brief_prompt_carries_the_meeting_text_rule() {
         let rule = takeaway_template_app::MEETING_TEXT_RULE.trim();
         assert!(super::system_prompt("English").ends_with(rule));
+    }
+
+    #[test]
+    fn the_brief_prompt_gives_today_and_guards_against_old_dates_and_open_guesses() {
+        let event = BriefEvent {
+            title: "Pricing sync".into(),
+            started_at: String::new(),
+            ended_at: String::new(),
+            is_all_day: false,
+            location: String::new(),
+            description: String::new(),
+            participants: vec![EventParticipant {
+                name: "Maya Chen".into(),
+                email: "maya@example.com".into(),
+                is_current_user: false,
+            }],
+        };
+        let note = PastNote {
+            title: "Pricing sync".into(),
+            date_label: "Mar 10, 2026".into(),
+            participant_names: vec!["Maya Chen".into()],
+            source_summary: "Key fact".into(),
+            relationship: Relationship::MatchingTitle,
+            summary: Some("Key fact".into()),
+            date_ms: 1,
+        };
+        let prompt = user_prompt(&event, &[&note], "Dec 28, 2026");
+        let today = "Today's date: Dec 28, 2026";
+        let today_at = prompt.find(today).expect("today's date in the prompt");
+        let upcoming_at = prompt
+            .find("# Upcoming meeting")
+            .expect("upcoming meeting heading");
+        assert!(today_at < upcoming_at, "{prompt}");
+        assert!(
+            prompt.contains("## Pricing sync (Mar 10, 2026)"),
+            "{prompt}"
+        );
+        let system = system_prompt("English");
+        assert!(system.contains("- The user message gives today's date. Never write of an older meeting's date as today or as coming. When a date matters, give the date of the meeting the fact comes from."));
+        assert!(system.contains("- Say something is still open only if the newest meeting note that mentions it says so. Do not guess what happened since."));
     }
 
     #[test]
