@@ -2340,22 +2340,6 @@ impl Recovery {
         let offset =
             chunk.capture_started_at as i64 - snapshot.started_at + chunk.audio_start_ms as i64;
         let before = snapshot.words;
-        // The first speaker number this meeting has not used on the far side: an earlier
-        // recording's are in its own transcript.
-        let meeting = store.next_speaker(session.clone())?.receive().await?;
-        let floor = snapshot
-            .hints
-            .iter()
-            .filter(|hint| hint["type"] == "provider_speaker_index")
-            .filter_map(|hint| {
-                serde_json::from_str::<serde_json::Value>(hint["value"].as_str()?).ok()
-            })
-            .filter(|value| value["channel"] == 1)
-            .filter_map(|value| value["speaker_index"].as_u64())
-            .map(|index| index as usize + 1)
-            .max()
-            .unwrap_or(0)
-            .max(meeting);
         let source = PathBuf::from(&chunk.path);
         // A gap stands for audio only the main recording holds; transcribe a copy of that stretch.
         // Copies, and the speech-only copy below, stay inside the recovery folder so deleting the
@@ -2447,21 +2431,7 @@ impl Recovery {
         // From here the words are paid for: an audio incident meanwhile (a headset dropping out)
         // never throws them away, or the chunk would be sent, and billed, again. Only a stop does.
         self.stopped()?;
-        let response = match (output, &sent) {
-            (Some(output), Some(sent)) => {
-                let matching = takeaway_listener2_core::match_meeting_voices(
-                    session.0.to_string(),
-                    sent.file_path.clone(),
-                    output.response,
-                    floor,
-                );
-                Some(tokio::select! {
-                    _ = self.cancellation.cancelled() => return Err(ServiceError::Cancelled),
-                    response = matching => response,
-                })
-            }
-            _ => None,
-        };
+        let response = output.map(|output| output.response);
         let (words, hints) = recovered_words(response, &speech, offset)?;
         // No words, from a successful call or a chunk nobody spoke in, means silence: the chunk is
         // done, not failed.

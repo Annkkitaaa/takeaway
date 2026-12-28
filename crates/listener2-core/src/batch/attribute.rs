@@ -17,12 +17,16 @@ const FRAME_SAMPLES: usize = TARGET_SAMPLE_RATE as usize / FRAMES_PER_SECOND;
 /// both sides. A word moves to the system side when it is this much louder there,
 /// or when the mic is no more than this above the echo to expect.
 const MARGIN_DB: f64 = 6.0;
-/// A mic quieter than this holds nobody's voice, so it never wins a word of a call.
+/// A side quieter than this is silent. A silent mic never wins a word the call is heard on, and
+/// a silent call takes no word from the mic.
 const SILENT_DB: f64 = -60.0;
 /// The user's own voice; echo left after cancellation mostly stays under it.
 const SPEECH_DB: f64 = -45.0;
 /// Echo is judged only after the other side has talked for this many frames (5 s).
 const ECHO_FRAMES: usize = 5 * FRAMES_PER_SECOND;
+/// The mic with and without the other side is compared inside stretches this long, so a room
+/// that grows louder during a recording is not heard as echo.
+const ECHO_BLOCK_FRAMES: usize = 30 * FRAMES_PER_SECOND;
 /// The longest pause between two words of one sentence.
 const SENTENCE_GAP_SECS: f64 = 1.0;
 /// A word this close behind the one before it was said in the same breath.
@@ -94,6 +98,42 @@ fn side_energy(path: &str) -> Result<[Vec<f64>; 2], String> {
     Ok(energy)
 }
 
+/// Whether the other side comes back on the mic: while it talks the mic is clearly louder than
+/// while it doesn't, in most stretches that have both. Headphones, a fan or a hum leave the
+/// two alike.
+// shortcut: under 5 s of the other side talking counts as no echo.
+fn echo_on_mic(energy: &[Vec<f64>; 2]) -> bool {
+    let power = |db: f64| FRAME_SAMPLES as f64 * 10f64.powf(db / 10.0);
+    let low = |frames: &mut Vec<f64>| {
+        let at = frames.len() / 5;
+        *frames.select_nth_unstable_by(at, f64::total_cmp).1
+    };
+    let (mut heard, mut rises) = (0, Vec::new());
+    for (mics, systems) in energy[0]
+        .chunks(ECHO_BLOCK_FRAMES)
+        .zip(energy[1].chunks(ECHO_BLOCK_FRAMES))
+    {
+        let (mut talking, mut quiet) = (Vec::new(), Vec::new());
+        for (mic, system) in mics.iter().zip(systems) {
+            if *system >= power(SPEECH_DB) {
+                talking.push(*mic);
+            } else {
+                quiet.push(*mic);
+            }
+        }
+        heard += talking.len();
+        if talking.len() >= FRAMES_PER_SECOND && quiet.len() >= FRAMES_PER_SECOND {
+            rises.push(low(&mut talking) / low(&mut quiet).max(power(SILENT_DB)));
+        }
+    }
+    if heard < ECHO_FRAMES || rises.is_empty() {
+        return false;
+    }
+    // The lower middle one: a missed echo only loses the fix.
+    let middle = (rises.len() - 1) / 2;
+    *rises.select_nth_unstable_by(middle, f64::total_cmp).1 >= 10f64.powf(MARGIN_DB / 10.0)
+}
+
 /// How much louder than the call's own sound its echo is on the mic, in dB: a low value (the
 /// 20th percentile) while the other side talks, so the user's own talking barely raises it.
 /// `None` until there is enough of that to tell, or when it says the mic is the louder one:
@@ -130,6 +170,7 @@ fn attribute_words(
     };
     let db = |power: f64| 10.0 * (power + 1e-12).log10();
     let echo_gain = echo_gain(energy);
+    let echoing = echo_on_mic(energy);
     let words = response
         .results
         .channels
@@ -145,12 +186,19 @@ fn attribute_words(
                 && echo_gain.is_some_and(|gain| mic - system < gain + MARGIN_DB);
             let louder_system = echo || system - mic >= MARGIN_DB;
             let clearly_mic = !echo && mic >= SPEECH_DB && mic - system >= MARGIN_DB;
+            // With no echo on the mic a word goes where the call is clearly louder, and nothing
+            // else moves it: no silent-mic rule and no joining of sentences.
+            if !echoing {
+                return (word, system - mic >= MARGIN_DB, false, true, false, false);
+            }
+            let call_sounds = system >= SILENT_DB;
             (
                 word,
                 louder_system,
-                mic < SILENT_DB,
+                mic < SILENT_DB && call_sounds,
                 clearly_mic,
                 mic >= SPEECH_DB,
+                call_sounds,
             )
         })
         .collect();
@@ -186,13 +234,16 @@ fn attribute_words(
     true
 }
 
-/// `(word, on the system side, silent mic, clearly the mic, the mic is speaking)`
-type Side<'a> = (&'a mut Word, bool, bool, bool, bool);
+/// `(word, on the system side, silent mic under a louder call, clearly the mic, the mic is
+/// speaking, the call makes sound)`
+type Side<'a> = (&'a mut Word, bool, bool, bool, bool, bool);
 
 fn join_sentence(sides: &mut [Side<'_>], word: usize, neighbour: usize) {
     let (this, other) = (&sides[word], &sides[neighbour]);
     let gap = (this.0.start - other.0.end).max(other.0.start - this.0.end);
-    if !this.3 && other.1 && this.0.speaker == other.0.speaker && gap <= SENTENCE_GAP_SECS {
+    // Echo can be louder on the mic than the call's own sound, so sound at all is enough here.
+    if this.5 && !this.3 && other.1 && this.0.speaker == other.0.speaker && gap <= SENTENCE_GAP_SECS
+    {
         sides[word].1 = true;
     }
 }
@@ -363,6 +414,13 @@ mod tests {
         energy
     }
 
+    /// Adds 12 s in which the other side talks and `echo` dB of it is on the mic: a speaker call.
+    fn on_speakers(mut energy: [Vec<f64>; 2], echo: f64) -> [Vec<f64>; 2] {
+        energy[0].extend([level(echo); 1200]);
+        energy[1].extend([level(-28.0); 1200]);
+        energy
+    }
+
     fn said(text: &str, start: f64, speaker: usize) -> Word {
         Word {
             speaker: Some(speaker),
@@ -373,8 +431,9 @@ mod tests {
     #[test]
     fn echo_in_the_other_sides_sentence_stays_with_it() {
         // Echo as loud as the system side on the first, a middle and the last word,
-        // then a word where both sides are silent.
+        // then a word where both sides are silent, which stays where it was said.
         let energy = call(&[(1.0, 1.3, -30.0), (1.8, 2.1, -30.0), (2.6, 2.9, -30.0)]);
+        let energy = on_speakers(energy, -30.0);
         let mut hosted = response(vec![
             said("The", 1.0, 0),
             said("notes", 1.4, 0),
@@ -384,7 +443,7 @@ mod tests {
             said("about", 4.0, 0),
         ]);
         assert!(attribute_words(&mut hosted, &energy, true));
-        assert_eq!(channels(&hosted), [1; 6]);
+        assert_eq!(channels(&hosted), [1, 1, 1, 1, 1, 0]);
     }
 
     #[test]
@@ -395,7 +454,7 @@ mod tests {
             (&["अच्छा,", "चाय", "ठंडी", "हो", "गई।"], (2.6, 2.9)),
         ];
         for (sentence, (from, to)) in shapes {
-            let energy = call(&[(from, to, -29.0)]);
+            let energy = on_speakers(call(&[(from, to, -29.0)]), -30.0);
             let mut hosted = response(
                 sentence
                     .iter()
@@ -409,9 +468,84 @@ mod tests {
     }
 
     #[test]
+    fn echo_louder_on_the_mic_than_in_the_call_does_not_cut_a_sentence() {
+        let energy = on_speakers(call(&[(1.8, 2.1, -25.0)]), -25.0);
+        let mut hosted = response(vec![
+            said("The", 1.0, 0),
+            said("notes", 1.4, 0),
+            said("are", 1.8, 0),
+            said("done", 2.2, 0),
+        ]);
+        assert!(attribute_words(&mut hosted, &energy, true));
+        assert_eq!(channels(&hosted), [SYSTEM_CHANNEL; 4]);
+    }
+
+    #[test]
+    fn a_quiet_sentence_end_over_a_silent_call_stays_the_users() {
+        // The guest stops at 3 s. The user's sentence trails off under -60 dB, and another
+        // trails off above it right after a word the provider gave the same number.
+        let energy = on_speakers(call(&[(3.5, 3.8, -30.0), (3.9, 4.2, -65.0)]), -30.0);
+        let mut hosted = response(vec![
+            said("Right.", 2.6, 0),
+            said("about", 3.5, 1),
+            said("it.", 3.9, 1),
+        ]);
+        assert!(attribute_words(&mut hosted, &energy, true));
+        assert_eq!(channels(&hosted), [1, 0, 0]);
+
+        let energy = on_speakers(call(&[(3.3, 3.6, -52.0)]), -30.0);
+        let mut one_number = response(vec![said("Right.", 2.6, 0), said("so.", 3.3, 0)]);
+        assert!(attribute_words(&mut one_number, &energy, true));
+        assert_eq!(channels(&one_number), [1, 0]);
+    }
+
+    #[test]
+    fn a_word_timed_past_the_end_of_the_sound_stays_the_users() {
+        let energy = on_speakers(call(&[]), -30.0);
+        let mut hosted = response(vec![said("The", 1.0, 0), said("bye", 60.0, 1)]);
+        assert!(attribute_words(&mut hosted, &energy, true));
+        assert_eq!(channels(&hosted), [1, 0]);
+    }
+
+    #[test]
+    fn without_echo_a_word_moves_only_when_the_call_is_clearly_louder() {
+        // Headphones: the guest talks for 8 s over a steady hum, and none of it is on the mic.
+        let mut energy = [vec![0.0; 1500], vec![level(-58.0); 1500]];
+        energy[1][100..900].fill(level(-28.0));
+        for (from, db) in [(950, -30.0), (990, -62.0), (330, -52.0)] {
+            energy[0][from..from + 30].fill(level(db));
+        }
+        let mut hosted = response(vec![
+            said("The", 3.0, 0),
+            said("so.", 3.3, 0),
+            said("about", 9.5, 1),
+            said("it.", 9.9, 1),
+        ]);
+        assert!(attribute_words(&mut hosted, &energy, true));
+        // 1.0.4's rule, word for word: the other side only where it is 6 dB over the mic.
+        assert_eq!(channels(&hosted), [1, 1, 0, 0]);
+    }
+
+    #[test]
+    fn a_room_that_grows_louder_as_the_call_starts_is_not_echo() {
+        // Headphones. Five quiet minutes, then the call, and a fan reaches the mic.
+        let mut energy = [vec![level(-62.0); 30_000], vec![0.0; 30_000]];
+        energy[0].extend(vec![level(-50.0); 6000]);
+        energy[1].extend(vec![level(-55.0); 6000]);
+        for from in (30_000..36_000).step_by(1000) {
+            energy[1][from..from + 300].fill(level(-25.0));
+        }
+        energy[0][30_330..30_360].fill(level(-47.0));
+        let mut hosted = response(vec![said("Right.", 302.6, 0), said("so.", 303.3, 0)]);
+        assert!(attribute_words(&mut hosted, &energy, true));
+        // The guest's word, then the user's soft one, as 1.0.4 has it.
+        assert_eq!(channels(&hosted), [1, 0]);
+    }
+
+    #[test]
     fn the_users_own_yes_and_okay_stay_theirs() {
         // Speakers: "yes" over the guest, another voice. Headphones: "okay" in a pause.
-        let energy = call(&[(1.8, 2.1, -20.0), (3.5, 3.8, -50.0)]);
+        let energy = on_speakers(call(&[(1.8, 2.1, -20.0), (3.5, 3.8, -50.0)]), -30.0);
         let mut hosted = response(vec![
             said("The", 1.0, 0),
             said("yes", 1.8, 1),
@@ -454,11 +588,12 @@ mod tests {
     }
 
     #[test]
-    fn headphones_with_a_silent_mic_give_it_no_word() {
+    fn a_silent_mic_on_a_speaker_call_gives_it_no_word() {
         // A far side too faint to be 6 dB over the mic's noise floor.
         let mut energy = call(&[(4.0, 4.5, -62.0)]);
         energy[1][400..450].fill(level(-58.0));
         let mut hosted = response(vec![said("The", 1.0, 0), said("bye", 4.1, 1)]);
+        let energy = on_speakers(energy, -30.0);
         assert!(attribute_words(&mut hosted, &energy, true));
         assert_eq!(channels(&hosted), [1, 1]);
     }
@@ -519,7 +654,7 @@ mod tests {
         ]);
         assert!(attribute_words(
             &mut heard,
-            &talked_over_at_the_end(),
+            &on_speakers(talked_over_at_the_end(), -30.0),
             false
         ));
         assert_eq!(channels(&heard), [MIC_CHANNEL; 4]);
@@ -531,7 +666,7 @@ mod tests {
             let mut heard = response(vec![word("we", 0.6, 1.0), next, word("door", 1.3, 1.6)]);
             assert!(attribute_words(
                 &mut heard,
-                &talked_over_at_the_end(),
+                &on_speakers(talked_over_at_the_end(), -30.0),
                 false
             ));
             channels(&heard)
