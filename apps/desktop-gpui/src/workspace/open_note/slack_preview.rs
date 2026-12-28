@@ -27,6 +27,8 @@ pub struct SlackPreview {
     sending: bool,
     /// The last send got no clear answer: this window offers no second one.
     unclear: bool,
+    /// The note these words are from.
+    pub(super) note: Option<desktop_runtime::SessionId>,
     focus: FocusHandle,
     /// The controls in the order Tab visits them.
     notes_focus: FocusHandle,
@@ -59,6 +61,7 @@ impl SlackPreview {
             include_notes: true,
             sending: false,
             unclear: false,
+            note: None,
             focus,
             notes_focus: cx.focus_handle().tab_stop(true),
             steps_focus: cx.focus_handle().tab_stop(true),
@@ -156,8 +159,15 @@ impl SlackPreview {
         };
         self.sending = true;
         cx.notify();
+        let (runtime, note) = (self.runtime.clone(), self.note.clone());
         cx.spawn(async move |this, cx| {
             let result = reply.receive().await;
+            if matches!(result, Ok(Delivery::Sent))
+                && let Some(note) = note
+            {
+                use crate::product::local::getting_started::{Shared, mark_shared};
+                let _ = mark_shared(&runtime, &note, Shared::Sent).await;
+            }
             // Told through the app: the answer matters even if this window is already gone.
             cx.update(|cx| match &result {
                 Ok(Delivery::Sent) => toasts::success(

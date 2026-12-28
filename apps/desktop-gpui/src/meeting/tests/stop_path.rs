@@ -18,6 +18,75 @@ async fn recorded(capture: &CaptureService) {
 }
 
 #[tokio::test]
+async fn a_finished_recording_ticks_the_card_and_on_a_calendar_note_the_meeting_too() {
+    use crate::product::local::getting_started;
+
+    let _lock = CAPTURE_TEST_LOCK.lock().await;
+    let fixture = Fixture::new().await;
+    let server = provider_fixture().await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+    fixture
+        .setting("ai_provider:stt:deepgram", json!({"base_url": server.url}))
+        .await;
+    fixture.setting("getting_started", json!({})).await;
+    let services = fixture.providers(&server.url);
+    let (start, recovery) = (services.start_resolver(), services.recovery_resolver());
+    let capture = CaptureService::spawn(
+        fixture.runtime.clone(),
+        Arc::new(takeaway_audio_mock::MockAudio::new(1)),
+        Arc::new(FixtureStorage(fixture.directory.clone())),
+        Arc::new(move |session| {
+            let (start, recovery) = (start.clone(), recovery.clone());
+            Box::pin(async move {
+                let mut config = start(session).await?;
+                config.recovery = Some(recovery);
+                Ok(config)
+            })
+        }),
+    )
+    .unwrap();
+    for event in ["", "e1"] {
+        let note = fixture
+            .runtime
+            .create_note("Review".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        fixture
+            .sql(
+                "UPDATE sessions SET event_id = ? WHERE id = ? RETURNING id",
+                vec![json!(event), json!(note)],
+            )
+            .await;
+        capture.start(note).unwrap().await.unwrap().unwrap();
+        recorded(&capture).await;
+        capture.stop().unwrap().await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while capture.take_update().phase != Phase::Idle {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the recording never finished");
+        let card = getting_started::load(&fixture.runtime)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(card.recorded, "{event}: {card:?}");
+        assert_eq!(card.met, !event.is_empty(), "{card:?}");
+    }
+    drop(capture);
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn a_slow_first_meeting_and_an_immediate_second_are_both_complete_and_sent_once() {
     let _lock = CAPTURE_TEST_LOCK.lock().await;
     let fixture = Fixture::new().await;
