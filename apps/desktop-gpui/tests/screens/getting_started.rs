@@ -29,6 +29,10 @@ pub(super) fn capture_card(
     let show = |cx: &mut HeadlessAppContext, name: &str| {
         open(cx, window, Route::Calendar);
         open(cx, window, Route::Empty);
+        // A picture meant to show the meeting is worthless without it.
+        if !name.contains("-no-") {
+            assert_meeting(runtime, name);
+        }
         capture(cx, window, out, name);
     };
     show(cx, "getting-started-tomorrow");
@@ -78,4 +82,24 @@ pub(super) fn capture_card(
     show(cx, "getting-started-no-meeting-ahead");
     sql(runtime, "DELETE FROM calendars");
     show(cx, "getting-started-no-calendar");
+}
+
+/// The made-up meeting is among those Home is given, by Home's own query.
+fn assert_meeting(runtime: &RuntimeHandle, picture: &str) {
+    let reply = runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(takeaway_db_app::COMING_EVENTS_SQL.into(), vec![])
+                .await
+                .map_err(|error| ServiceError::Failed(error.to_string().into()))
+        })
+        .unwrap();
+    let rows = futures::executor::block_on(reply.receive()).unwrap();
+    assert!(
+        rows.iter().any(|row| row["title"]
+            .as_str()
+            .is_some_and(|title| title.contains("Priya Raman"))),
+        "{picture}: no meeting for Home to show"
+    );
 }
