@@ -101,7 +101,7 @@ Participants:
 {% for p in participants -%}
 
 - {{ p.name }}{% if p.job_title.is_some() %} ({{ p.job_title.as_ref().unwrap() }}){% endif %}
-  {% endfor -%}
+{% endfor -%}
   {%- endif -%}
   {%- endmacro -%}
 

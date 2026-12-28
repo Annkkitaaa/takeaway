@@ -95,3 +95,93 @@ async fn dictionary_words_go_with_every_hosted_piece_even_with_a_long_invite_lis
             .unwrap();
     assert!(upload.keywords.contains(&"Quillwort".to_owned()));
 }
+
+#[tokio::test]
+async fn upload_uses_guest_hints_for_min_speakers_without_an_exact_count() {
+    let fixture = Fixture::new().await;
+    fixture
+        .setting("current_stt_provider", json!("takeaway"))
+        .await;
+    fixture.setting("current_stt_model", json!("cloud")).await;
+    fixture
+        .sql(
+            "INSERT INTO humans (id, name) VALUES ('h-one', 'Farida'), ('h-two', 'Arjun')",
+            vec![],
+        )
+        .await;
+    let services = fixture.providers("http://127.0.0.1");
+    let warn: crate::meeting::upload::Warn = Arc::new(|_| {});
+    let path = fixture.directory.join("meeting.wav");
+    fixture
+        .sql(
+            "INSERT INTO session_participants (id, session_id, human_id, display_name) VALUES ('p1', ?, 'h-one', 'Farida')",
+            vec![json!(fixture.session)],
+        )
+        .await;
+    let (one, ..) =
+        crate::meeting::upload::upload_params(&services, &fixture.session, &path, &warn)
+            .await
+            .unwrap();
+    assert_eq!(one.num_speakers, None);
+    assert_eq!(one.min_speakers, None);
+    assert_eq!(one.max_speakers, None);
+    fixture
+        .sql(
+            "INSERT INTO session_participants (id, session_id, human_id, display_name) VALUES ('p2', ?, 'h-two', 'Arjun')",
+            vec![json!(fixture.session)],
+        )
+        .await;
+    let (two, ..) =
+        crate::meeting::upload::upload_params(&services, &fixture.session, &path, &warn)
+            .await
+            .unwrap();
+    assert_eq!(two.num_speakers, None);
+    assert_eq!(two.min_speakers, Some(2));
+    assert_eq!(two.max_speakers, None);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn summary_context_drops_empty_or_blank_guest_job_titles() {
+    let fixture = Fixture::new().await;
+    fixture
+        .sql(
+            "INSERT INTO humans (id, name, job_title) VALUES ('h-empty', 'Arjun', ''), ('h-blank', 'Farida', '   ')",
+            vec![],
+        )
+        .await;
+    fixture
+        .sql(
+            "INSERT INTO session_participants (id, session_id, human_id, display_name) VALUES ('p1', ?, 'h-empty', 'Arjun'), ('p2', ?, 'h-blank', 'Farida')",
+            vec![json!(fixture.session), json!(fixture.session)],
+        )
+        .await;
+    let (_, context) = crate::meeting::context::load_summary(
+        &fixture.runtime,
+        fixture.session.clone(),
+        None,
+        None,
+        false,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        context
+            .user
+            .participants
+            .iter()
+            .map(|participant| participant.job_title.as_deref())
+            .collect::<Vec<_>>(),
+        vec![None, None]
+    );
+    let prompt = takeaway_template_app::render(takeaway_template_app::Template::EnhanceUser(
+        Box::new(context.user),
+    ))
+    .unwrap();
+    assert!(prompt.contains("- Arjun"), "{prompt}");
+    assert!(prompt.contains("Farida"), "{prompt}");
+    assert!(!prompt.contains("Arjun ("), "{prompt}");
+    assert!(!prompt.contains("Farida ("), "{prompt}");
+    fixture.close().await;
+}

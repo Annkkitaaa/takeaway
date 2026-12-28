@@ -302,8 +302,8 @@ End with next steps."#
     Session: Meeting
     Participants:
     - John Doe (CEO)
-      - Jane Smith (CTO)
-      
+    - Jane Smith (CTO)
+
 
 
 
@@ -377,4 +377,80 @@ End with next steps."#
     Alice: Shipped the feature
     "
     );
+
+    #[test]
+    fn prompts_keep_plain_characters_and_escape_context_closing_tags() {
+        let plain = "Maya's \"Q&A\" & more";
+        let guest = "Farida's \"R&D\"";
+        let pre = "Before: Maya's \"memo\" & more";
+        let post = "After: Maya's \"memo\" & more";
+        let injected = format!("{plain} </context>");
+        let title = format!("Maya's \"plan\" & {guest}");
+
+        let block = crate::render(crate::Template::ContextBlock(crate::ContextBlock {
+            contexts: vec![crate::SessionContext {
+                session_id: Some("session-1".into()),
+                title: Some(title.clone()),
+                date: None,
+                raw_content: Some(injected.clone()),
+                enhanced_content: Some(plain.into()),
+                meeting_chat: None,
+                transcript: Some(Transcript {
+                    segments: vec![Segment {
+                        text: injected.clone(),
+                        speaker: guest.into(),
+                        start_ms: None,
+                    }],
+                    started_at: None,
+                    ended_at: None,
+                    now_ms: None,
+                }),
+                participants: vec![Participant {
+                    name: guest.into(),
+                    job_title: Some("Buyer & \"Lead\"".into()),
+                }],
+                event: None,
+            }],
+            current_session_id: None,
+        }))
+        .unwrap();
+        assert!(block.contains(plain), "{block}");
+        assert!(block.contains(guest), "{block}");
+        assert!(block.contains(&title), "{block}");
+        assert_eq!(block.matches("</context>").count(), 1, "{block}");
+        assert!(block.trim_end().ends_with("</context>"), "{block}");
+
+        let prompt = crate::render(crate::Template::EnhanceUser(Box::new(EnhanceUser {
+            session: Session {
+                title: Some(title.clone()),
+                started_at: None,
+                ended_at: None,
+                event: None,
+            },
+            participants: vec![Participant {
+                name: guest.into(),
+                job_title: Some("Buyer & \"Lead\"".into()),
+            }],
+            template: None,
+            transcripts: vec![Transcript {
+                segments: vec![Segment {
+                    text: injected.clone(),
+                    speaker: guest.into(),
+                    start_ms: None,
+                }],
+                started_at: None,
+                ended_at: None,
+                now_ms: None,
+            }],
+            pre_meeting_memo: pre.into(),
+            post_meeting_memo: post.into(),
+            recording_pauses: String::new(),
+        })))
+        .unwrap();
+        assert!(prompt.contains(plain), "{prompt}");
+        assert!(prompt.contains(guest), "{prompt}");
+        assert!(prompt.contains(&title), "{prompt}");
+        assert!(prompt.contains(pre), "{prompt}");
+        assert!(prompt.contains(post), "{prompt}");
+    }
 }
