@@ -548,6 +548,11 @@ mod tests {
         until(cx, "no card was read", &|workspace| {
             workspace.getting_started.is_some()
         });
+        // The library's first reads load the card again; let them finish first.
+        for _ in 0..100 {
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         workspace.update(cx, |workspace, _| assert!(!recorded(workspace)));
         let session = SessionId("s".into());
         futures::executor::block_on(crate::product::local::getting_started::mark_recorded(
