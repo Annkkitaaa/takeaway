@@ -515,27 +515,39 @@ mod tests {
         });
         // Share, then Back before the note has loaded.
         workspace.update(cx, |workspace, cx| {
+            // Back needs somewhere to go: Home is not in history.
+            workspace.open_route(Route::Templates, false, cx);
             workspace.open_route(Route::Calendar, false, cx);
             workspace.getting_started_act(Act::Share(SessionId("s".into())), cx);
             assert!(workspace.note.read(cx).share_asked());
             workspace.navigate(Navigate::History(false), cx);
+            assert_eq!(workspace.current_route(), Route::Templates);
             assert!(!workspace.note.read(cx).share_asked());
             workspace.open_route(Route::Empty, false, cx);
         });
-        let wait = |cx: &mut gpui::VisualTestContext| {
-            for _ in 0..100 {
+        // Polled: on a busy Mac the library can take seconds to open.
+        let until = |cx: &mut gpui::VisualTestContext,
+                     what: &str,
+                     done: &dyn Fn(&WorkspaceView) -> bool| {
+            for _ in 0..4_000 {
                 cx.run_until_parked();
+                if workspace.update(cx, |workspace, _| done(workspace)) {
+                    return;
+                }
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
+            panic!("{what} within 20 seconds");
         };
-        // Stop pressed with Home already open: the tick shows where the person is.
-        wait(cx);
         let recorded = |workspace: &WorkspaceView| {
             workspace
                 .getting_started
                 .as_ref()
                 .is_some_and(|card| card.recorded)
         };
+        // Stop pressed with Home already open: the tick shows where the person is.
+        until(cx, "no card was read", &|workspace| {
+            workspace.getting_started.is_some()
+        });
         workspace.update(cx, |workspace, _| assert!(!recorded(workspace)));
         let session = SessionId("s".into());
         futures::executor::block_on(crate::product::local::getting_started::mark_recorded(
@@ -546,14 +558,17 @@ mod tests {
             workspace.set_recording(session.clone(), true, cx);
             workspace.set_recording(session.clone(), false, cx);
         });
-        wait(cx);
-        workspace.update(cx, |workspace, _| assert!(recorded(workspace)));
+        until(cx, "the tick did not show", &recorded);
         // A read on its way when Hide is pressed doesn't bring the card back.
         workspace.update(cx, |workspace, cx| {
             workspace.load_getting_started(cx);
             workspace.hide_getting_started(cx);
         });
-        wait(cx);
+        // A fixed wait: nothing may come back.
+        for _ in 0..100 {
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         workspace.update(cx, |workspace, _| {
             assert_eq!(workspace.getting_started, None)
         });
