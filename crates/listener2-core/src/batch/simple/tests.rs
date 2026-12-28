@@ -1489,6 +1489,8 @@ struct NamingProxy {
 async fn naming_proxy(
     State(state): State<NamingProxy>,
     headers: axum::http::HeaderMap,
+    // Read whole, as a server does, so the client never writes into a closed socket.
+    _body: axum::body::Bytes,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
     let first = {

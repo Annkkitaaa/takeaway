@@ -48,10 +48,21 @@ pub(super) enum Navigate {
     History(bool),
 }
 
+/// The timeline lists the whole library; the runtime orders it.
+fn whole_library() -> LibraryQuery {
+    LibraryQuery {
+        limit: u32::MAX,
+        ..LibraryQuery::default()
+    }
+}
+
 pub struct WorkspaceView {
     pub(super) runtime: RuntimeHandle,
     pub(super) focus: FocusHandle,
     pub(super) library: Entity<LibraryView>,
+    /// The getting started card on Home, while there is one.
+    pub(super) getting_started: Option<crate::product::local::getting_started::Card>,
+    pub(super) getting_started_load: Option<gpui::Task<()>>,
     pub(super) action_items: Entity<super::action_items::ActionItemsView>,
     pub(super) note: Entity<NoteView>,
     pub(super) picker: Entity<NotePicker>,
@@ -71,7 +82,7 @@ pub struct WorkspaceView {
     events_cancel: CancellationToken,
     events_loaded: Option<std::time::Instant>,
     creating: bool,
-    ready: bool,
+    pub(super) ready: bool,
     pub(super) picker_open: bool,
     pub(super) sort_menu: Option<super::sidebar::SortMenu>,
     pub(super) return_focus: Option<FocusHandle>,
@@ -351,6 +362,8 @@ impl WorkspaceView {
             runtime: context.runtime,
             focus,
             library,
+            getting_started: None,
+            getting_started_load: None,
             action_items,
             note,
             picker,
@@ -362,11 +375,7 @@ impl WorkspaceView {
             chat,
             navigation,
             sidebar: SidebarState::default(),
-            // The timeline lists the whole library; the runtime orders it.
-            query: LibraryQuery {
-                limit: u32::MAX,
-                ..LibraryQuery::default()
-            },
+            query: whole_library(),
             page: None,
             generation: Generation::default(),
             cancellation: CancellationToken::new(),
@@ -594,6 +603,13 @@ impl WorkspaceView {
         self.note.read(cx).shown_summary()
     }
 
+    /// The titles of the coming meetings Home holds, for the screen pictures to check.
+    #[doc(hidden)]
+    pub fn coming_titles(&self, cx: &gpui::App) -> Vec<String> {
+        let (events, ..) = self.library.read(cx).upcoming_events();
+        events.iter().map(|event| event.title.to_string()).collect()
+    }
+
     pub fn current_route(&self) -> Route {
         self.navigation
             .current()
@@ -651,6 +667,8 @@ impl WorkspaceView {
             self.recording.insert(id);
         } else {
             self.recording.remove(&id);
+            // Stop can be pressed with Home already open. The tick is saved by now.
+            self.load_getting_started(cx);
         }
         cx.notify();
     }
@@ -792,7 +810,7 @@ impl WorkspaceView {
         }
     }
 
-    fn can_navigate(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn can_navigate(&mut self, cx: &mut Context<Self>) -> bool {
         let note = self.note.read(cx);
         if self.creating
             || note.has_unsaved_title(cx)
@@ -887,6 +905,10 @@ impl WorkspaceView {
     fn apply_navigation(&mut self, intent: Navigate, cx: &mut Context<Self>) {
         match intent {
             Navigate::Open(route, new_slot) => {
+                // Back on Home, after recording or sharing.
+                if route == Route::Empty {
+                    self.load_getting_started(cx);
+                }
                 if let Some(view) = route.analytics_view() {
                     crate::telemetry::track("tab_opened", &[("view", serde_json::json!(view))]);
                 }
@@ -912,6 +934,10 @@ impl WorkspaceView {
             .map(|tab| tab.route.clone())
             .unwrap_or(Route::Empty);
         self.sidebar.set_route(&route);
+        // Share was asked for a note that is no longer where the person is going.
+        if !matches!(route, Route::Session(_)) {
+            self.note.update(cx, |note, _| note.share_when_open(None));
+        }
         self.chat
             .update(cx, |chat, cx| chat.set_route(route.clone(), cx));
         self.library.update(cx, |library, cx| {
@@ -1061,9 +1087,11 @@ impl WorkspaceView {
                 Err(error) => Err(error),
             };
             let _ = this.update(cx, |this, cx| match result {
-                Ok(events) => this
-                    .library
-                    .update(cx, |library, cx| library.set_events(events, cx)),
+                Ok(events) => {
+                    this.library
+                        .update(cx, |library, cx| library.set_events(events, cx));
+                    this.load_getting_started(cx);
+                }
                 Err(desktop_runtime::ServiceError::Cancelled) => {}
                 Err(error) => this.set_status(format!("Calendar events failed: {error}"), cx),
             });
@@ -1172,6 +1200,7 @@ impl WorkspaceView {
         result: desktop_runtime::Result<LibraryPage>,
         cx: &mut Context<Self>,
     ) {
+        self.load_getting_started(cx);
         match result {
             Ok(page) => {
                 if self.page.as_ref().is_some_and(|previous| {

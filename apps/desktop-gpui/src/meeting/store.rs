@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+mod seam;
+
 use desktop_runtime::{
     CancellationToken, Reply, Result, RuntimeHandle, ServiceError, Services, SessionId,
 };
@@ -10,9 +12,7 @@ use takeaway_transcript::{
     RenderTranscriptHuman, RenderTranscriptRequest, RenderedTranscriptSegment,
 };
 
-use super::model::{
-    Interval, MAX_SNAPSHOT_BYTES, Transcript, Word, failure, recovered_additions, validate_delta,
-};
+use super::model::{MAX_SNAPSHOT_BYTES, Transcript, Word, failure, validate_delta};
 
 #[derive(Clone)]
 pub struct TranscriptStore(pub RuntimeHandle);
@@ -275,30 +275,6 @@ impl TranscriptStore {
                 }
             }
             Err(ServiceError::Conflict)
-        })
-    }
-
-    pub fn repair(
-        &self,
-        id: Arc<str>,
-        before: Vec<Word>,
-        recovered: Vec<Word>,
-        hints: Vec<Value>,
-        gaps: Vec<Interval>,
-    ) -> Result<Reply<()>> {
-        self.mutate(id, move |snapshot| {
-            let additions = recovered_additions(recovered.clone(), &before, &snapshot.words, &gaps);
-            let ids: std::collections::HashSet<_> =
-                additions.iter().map(|word| word.id.as_str()).collect();
-            snapshot.hints.extend(
-                hints
-                    .iter()
-                    .filter(|hint| hint["word_id"].as_str().is_some_and(|id| ids.contains(id)))
-                    .cloned(),
-            );
-            snapshot.words.extend(additions);
-            snapshot.words.sort_by_key(|word| word.start_ms);
-            Ok(())
         })
     }
 

@@ -1,7 +1,7 @@
 """Keep the newest CI dependency cache for each job and check; delete the older ones.
 
 Only keys that start with `ci-deps-v2-` and name one of the four job/check pairs are ever touched, so the
-deploy caches (`staging-rust-v2-`, `production-rust-`) can never match. Only caches saved on staging count.
+deploy caches (`staging-rust-v3-`, `production-rust-`) can never match. Only caches saved on staging count.
 """
 
 import json

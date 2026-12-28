@@ -32,8 +32,8 @@ jobs:
             ~/.cargo/git
             ~/Library/Caches/takeaway-staging-ci
             ~/Library/Caches/ort.pyke.io
-          key: staging-rust-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'apps/desktop-gpui/Cargo.lock', 'rust-toolchain.toml', 'apps/desktop-gpui/rust-toolchain.toml') }}
-          restore-keys: staging-rust-v2-${{ runner.os }}-
+          key: staging-rust-v3-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'apps/desktop-gpui/Cargo.lock', 'rust-toolchain.toml', 'apps/desktop-gpui/rust-toolchain.toml') }}
+          restore-keys: staging-rust-v3-${{ runner.os }}-
       - uses: ./.github/actions/dmg-size
         with:
           channel: staging

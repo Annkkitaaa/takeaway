@@ -23,7 +23,9 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  # On a push to main only: is main's tree exactly the tree of a parent commit whose full run is green on staging?
+  # On a push to staging: did the merged pull request already pass the five Mac lanes on this very tree? Then they
+  # skip (mac-proven). The staging deploy checks this again itself. Release builds are separate and always full.
+  # On a push to main: is main's tree exactly the tree of a parent commit whose staging run passed, in full or proven?
   # If so the heavy lanes skip and the repo guard (history, commit messages, secrets) still runs. Any doubt says
   # no. The production deploy checks this again itself and trusts nothing printed here.
   identical:
@@ -31,6 +33,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       same: ${{ steps.same.outputs.same }}
+      mac-proven: ${{ steps.same.outputs.mac-proven }}
     permissions:
       actions: read
       contents: read
@@ -211,6 +214,22 @@ jobs:
           cargo test --config .github/ci-rust.toml --locked $packages
           cargo clippy --config .github/ci-rust.toml --locked --all-targets --no-deps $packages -- -D warnings
 
+  # The same portable crates on Windows, so a Windows regression shows before the app is ported.
+  crates-windows:
+    needs: quick-crates
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - shell: bash
+        run: |
+          python -I .github/scripts/portable_crates.py check
+          packages=$(python -I .github/scripts/portable_crates.py package | tr -d '\r')
+          cargo test --config .github/ci-rust.toml --locked --no-fail-fast $packages
+
   quick-app:
     needs: [changes, identical]
     if: needs.changes.outputs.skip-app != 'true' && needs.identical.outputs.same != 'true'
@@ -226,10 +245,11 @@ jobs:
   # Each workspace needs Apple frameworks and a different Rust toolchain. Run lint
   # beside tests on separate runners. actions/cache keeps third-party dependencies only
   # (our crates are cleaned before the save) and falls back to the previous lockfile's cache.
-  # Deploy caches use separate staging-rust-v2 and production-rust keys.
+  # Deploy caches use separate staging-rust-v3 and production-rust keys.
   crates-checks:
     name: crates-checks (${{ matrix.check }})
-    needs: quick-crates
+    needs: [quick-crates, identical]
+    if: needs.identical.outputs.mac-proven != 'true'
     permissions:
       actions: write # delete this job's older caches and check the pool before a save
       contents: read
@@ -333,7 +353,8 @@ jobs:
 
   app-checks:
     name: app-checks (${{ matrix.check }})
-    needs: quick-app
+    needs: [quick-app, identical]
+    if: needs.identical.outputs.mac-proven != 'true'
     permissions:
       actions: write # delete this job's older caches and check the pool before a save
       contents: read
@@ -442,7 +463,7 @@ jobs:
   # test_bundle includes a Darwin-only native binary check.
   mac-native:
     needs: [changes, identical]
-    if: needs.changes.outputs.docs-only != 'true' && needs.identical.outputs.same != 'true'
+    if: needs.changes.outputs.docs-only != 'true' && needs.identical.outputs.same != 'true' && needs.identical.outputs.mac-proven != 'true'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -474,8 +495,8 @@ jobs:
             ~/.cargo/git
             ~/Library/Caches/takeaway-staging-ci
             ~/Library/Caches/ort.pyke.io
-          key: staging-rust-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'apps/desktop-gpui/Cargo.lock', 'rust-toolchain.toml', 'apps/desktop-gpui/rust-toolchain.toml') }}
-          restore-keys: staging-rust-v2-${{ runner.os }}-
+          key: staging-rust-v3-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'apps/desktop-gpui/Cargo.lock', 'rust-toolchain.toml', 'apps/desktop-gpui/rust-toolchain.toml') }}
+          restore-keys: staging-rust-v3-${{ runner.os }}-
       - uses: ./.github/actions/dmg-size
         with:
           channel: ${{ (github.ref == 'refs/heads/main' || github.base_ref == 'main') && 'stable' || 'staging' }}
@@ -493,6 +514,7 @@ jobs:
       - dmg-size
       - quick-crates
       - crates-portable
+      - crates-windows
       - crates-checks
       - quick-app
       - app-checks
@@ -507,19 +529,21 @@ jobs:
           DMG: ${{ (github.event_name == 'pull_request' && needs.changes.outputs.size-relevant == 'true') && 'success' || 'skipped' }}
           CRATES: ${{ (needs.changes.outputs.skip-crates == 'true' || needs.identical.outputs.same == 'true') && 'skipped' || 'success' }}
           APP: ${{ (needs.changes.outputs.skip-app == 'true' || needs.identical.outputs.same == 'true') && 'skipped' || 'success' }}
+          PROVEN: ${{ needs.identical.outputs.mac-proven == 'true' && 'skipped' || '' }}
         run: |
           test "${{ needs.changes.result }}" = success
           test "${{ needs.identical.result }}" = success
           test "${{ needs.docs-only.result }}" = "$DOCS"
           test "${{ needs.api-checks.result }}" = "$HEAVY"
           test "${{ needs.repo-guard.result }}" = "$GUARD"
-          test "${{ needs.mac-native.result }}" = "$HEAVY"
+          test "${{ needs.mac-native.result }}" = "${PROVEN:-$HEAVY}"
           test "${{ needs.dmg-size.result }}" = "$DMG"
           test "${{ needs.quick-crates.result }}" = "$CRATES"
           test "${{ needs.crates-portable.result }}" = "$CRATES"
-          test "${{ needs.crates-checks.result }}" = "$CRATES"
+          test "${{ needs.crates-windows.result }}" = "$CRATES"
+          test "${{ needs.crates-checks.result }}" = "${PROVEN:-$CRATES}"
           test "${{ needs.quick-app.result }}" = "$APP"
-          test "${{ needs.app-checks.result }}" = "$APP"
+          test "${{ needs.app-checks.result }}" = "${PROVEN:-$APP}"
 
   mac-app:
     needs: *required-lanes

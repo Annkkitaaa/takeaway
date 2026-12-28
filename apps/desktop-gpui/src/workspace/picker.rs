@@ -1073,6 +1073,40 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_notes_query_looks_events_up_by_tracking_id(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let sql = |query: String| {
+            let reply = runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(query, Vec::new())
+                        .await
+                        .map_err(|e| ServiceError::Failed(e.to_string().into()))
+                })
+                .unwrap();
+            futures::executor::block_on(reply.receive()).unwrap()
+        };
+        sql("INSERT INTO events(id,tracking_id_event,calendar_id,started_at) VALUES ('late','t','c','2026-03-09T10:00:00Z'),('early','t','c','2026-03-03T10:00:00Z')".into());
+        sql(r#"INSERT INTO sessions(id,title,event_id,event_json,created_at) VALUES ('s','Note','gone','{"calendar_id":"c","tracking_id":"t"}','2026-01-01T00:00:00Z')"#.into());
+        let plan = sql(format!("EXPLAIN QUERY PLAN {NOTES_QUERY}"));
+        assert!(
+            format!("{plan:?}").contains("idx_events_calendar_tracking"),
+            "{plan:#?}"
+        );
+        let with_index = sql(NOTES_QUERY.into());
+        assert_eq!(with_index[0]["event_start"], "2026-03-03T10:00:00Z");
+        sql("DROP INDEX idx_events_calendar_tracking".into());
+        assert_eq!(sql(NOTES_QUERY.into()), with_index);
+    }
+
+    #[gpui::test]
     fn says_searching_until_content_search_answers_or_fails(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();

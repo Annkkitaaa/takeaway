@@ -44,7 +44,7 @@ pub const DATABASE_POOL_SIZE: u32 = 1;
 pub const READ_POOL_SIZE: u32 = 4;
 pub const SERVICE_CAPACITY: usize = 16;
 pub const MAX_WATCHES: usize = 32;
-pub const MAX_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
+pub use takeaway_db_app::MAX_DOCUMENT_BYTES;
 
 #[derive(Clone, Debug)]
 pub struct Profile {
@@ -673,6 +673,17 @@ impl RuntimeHandle {
 
     pub fn sync_search(&self) -> Result<Reply<()>> {
         self.service(|services| async move { search::sync_now(&services).await })
+    }
+
+    /// Asks for a search index merge, held while `recording` says so.
+    pub fn compact_search(
+        &self,
+        recording: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) -> Result<Reply<()>> {
+        self.service(|services| async move {
+            services.search.compact_when_quiet(recording);
+            Ok(())
+        })
     }
 
     pub fn register_flush(&self, participant: FlushParticipant) -> Result<Reply<()>> {

@@ -3,6 +3,8 @@ use std::future::Future;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use takeaway_fs_sync_core::path::session_dir_name;
+use takeaway_storage::StorageRuntime;
 
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError, SessionId};
 use serde_json::{Value, json};
@@ -318,7 +320,8 @@ impl SessionDirectoryIndex {
 
     fn resolve_existing(&self, session: &SessionId) -> Result<Option<PathBuf>> {
         validate_session_id_name(session)?;
-        match self.entries.get(session.0.as_ref()) {
+        let name = session_dir_name(session.0.as_ref());
+        match self.entries.get(name.as_ref()) {
             Some(Ok(path)) => {
                 validate_directory_chain(&self.sessions_root, path)?;
                 Ok(Some(path.clone()))
@@ -333,13 +336,42 @@ pub fn session_directory(vault: &Path, session: &SessionId) -> Result<PathBuf> {
     validate_session_id_name(session)?;
     let sessions = vault.join("sessions");
     reject_symlink(&sessions)?;
-    if let Some(found) = find_session_dir_safe(&sessions, session.0.as_ref())? {
+    let name = session_dir_name(session.0.as_ref());
+    if let Some(found) = find_session_dir_safe(&sessions, &name)? {
         validate_directory_chain(&sessions, &found)?;
         return Ok(found);
     }
-    let directory = sessions.join(session.0.as_ref());
+    let directory = sessions.join(name.as_ref());
     reject_symlink(&directory)?;
     Ok(directory)
+}
+
+/// The finalized recording's path, only when it really is inside the session's folder.
+pub async fn finalized_session_audio(
+    storage: &Arc<dyn StorageRuntime>,
+    session: &SessionId,
+    raw_audio_path: &str,
+) -> Option<PathBuf> {
+    let vault = storage.vault_base().ok()?;
+    let session_for_audio = session.clone();
+    let raw_path = PathBuf::from(raw_audio_path);
+    match tokio::task::spawn_blocking(move || {
+        validate_session_audio_path(&vault, &session_for_audio, &raw_path)
+    })
+    .await
+    .map_err(failure)
+    .and_then(|result| result)
+    {
+        Ok(validated) => Some(validated),
+        Err(validation_error) => {
+            tracing::warn!(
+                session_id = %session.0,
+                %validation_error,
+                "ignoring finalized audio path outside resolved session directory"
+            );
+            None
+        }
+    }
 }
 
 /// Validates that a finalized recording path reported by capture lifecycle lies directly inside
@@ -791,7 +823,7 @@ where
             let existing_directory = match index.resolve_existing(&session) {
                 Ok(Some(directory)) => Some(directory),
                 Ok(None) => {
-                    let candidate_dir = index.sessions_root.join(session.0.as_ref());
+                    let candidate_dir = index.sessions_root.join(&*session_dir_name(&session.0));
                     match reject_symlink(&candidate_dir) {
                         Ok(()) => candidate_dir.exists().then_some(candidate_dir),
                         Err(error) => {

@@ -352,8 +352,7 @@ impl EditorPane {
             this.resize = None;
             this.dragging = false;
             this.drag_scroll = None;
-            this.spell_menu = None;
-            this.dismiss_mention();
+            this.close_menus();
             this.maybe_load_deferred_external(cx);
             cx.notify();
         })
@@ -2129,6 +2128,7 @@ impl EditorPane {
     }
 
     pub(super) fn slash_commit(&mut self, cx: &mut Context<Self>) {
+        self.close_stale_menus(cx);
         let Some(menu) = self.slash.take() else {
             return;
         };
@@ -2156,31 +2156,6 @@ impl EditorPane {
         }
     }
 
-    fn find_slash(&self) -> Option<SlashMenu> {
-        let model = self.model.as_ref()?;
-        if model.composing() || !model.selection.is_empty() {
-            return None;
-        }
-        let resolved = model.document.resolve(model.selection.head).ok()?;
-        if resolved.node.kind() == "codeBlock" {
-            return None;
-        }
-        let text = clipboard::text_for_range(&model.document, resolved.start..model.selection.head)
-            .ok()?;
-        let (slash, query) = super::menu::slash_query(&text)?;
-        let start = resolved.start + text[..slash].encode_utf16().count();
-        let selected = self
-            .slash
-            .as_ref()
-            .filter(|menu| menu.query == query && menu.start == start)
-            .map_or(0, |menu| menu.selected);
-        Some(SlashMenu {
-            start,
-            query: query.into(),
-            selected,
-        })
-    }
-
     pub fn enable_mentions(&mut self, enabled: bool) {
         self.mention_enabled = enabled;
     }
@@ -2193,29 +2168,7 @@ impl EditorPane {
         if !self.mention_enabled {
             return;
         }
-        let Some(model) = &self.model else {
-            return;
-        };
-        let query = (|| {
-            if !model.selection.is_empty() || model.composing() {
-                return None;
-            }
-            let resolved = model.document.resolve(model.selection.head).ok()?;
-            if resolved.node.kind() == "codeBlock" {
-                return None;
-            }
-            let start = resolved.start.max(model.selection.head.saturating_sub(256));
-            let text =
-                clipboard::text_for_range(&model.document, start..model.selection.head).ok()?;
-            let (prefix, query) = text.rsplit_once('@')?;
-            if prefix.chars().last().is_some_and(|c| !c.is_whitespace())
-                || query.chars().any(char::is_whitespace)
-            {
-                return None;
-            }
-            Some((start + prefix.encode_utf16().count(), query.to_owned()))
-        })();
-        let Some((start, query)) = query else {
+        let Some((start, query)) = self.find_mention() else {
             self.dismiss_mention();
             return;
         };
@@ -2277,6 +2230,7 @@ impl EditorPane {
     }
 
     pub(super) fn commit_mention(&mut self, cx: &mut Context<Self>) {
+        self.close_stale_menus(cx);
         let Some(menu) = &self.mention else {
             return;
         };
@@ -2901,7 +2855,7 @@ impl EditorPane {
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
                             this.selected_image = Some((start, id));
-                            this.spell_menu = None;
+                            this.close_menus();
                             this.close_link_editor(window, cx);
                             this.focus.focus(window, cx);
                             this.dragging = false;
@@ -5107,7 +5061,7 @@ impl Render for EditorPane {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                    this.spell_menu = None;
+                    this.close_menus();
                     if this.link_input.is_some() {
                         this.close_link_editor(window, cx);
                     }
