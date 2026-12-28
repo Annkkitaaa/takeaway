@@ -1654,7 +1654,6 @@ mod tests {
     /// key goes up, so a second ask would be a second checkout.
     #[gpui::test]
     fn one_return_or_space_on_billing_asks_for_one_checkout(cx: &mut gpui::TestAppContext) {
-        use gpui::AppContext as _;
         cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {

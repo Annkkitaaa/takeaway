@@ -139,7 +139,7 @@ pub fn open_checkout_then(cx: &mut App, on_error: impl FnOnce(String, &mut App) 
     }
 }
 
-/// How often a page asked for checkout, before the guard against a second open.
+// How often a page asked for checkout, before the guard against a second open.
 #[cfg(test)]
 thread_local! {
     pub(crate) static CHECKOUT_ASKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
