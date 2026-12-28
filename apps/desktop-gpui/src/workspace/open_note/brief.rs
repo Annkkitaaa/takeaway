@@ -1457,6 +1457,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_plain_reply_is_read_or_refused_and_never_an_empty_note() {
+        assert_eq!(
+            final_brief("- one\n- two\n- three").as_deref(),
+            Some("- one\n- two\n- three")
+        );
+        for reply in [
+            "",
+            "  ",
+            "I could not write a brief.",
+            "{\"opener\": \"Half",
+        ] {
+            assert_eq!(final_brief(reply), None, "{reply:?}");
+        }
+    }
+
+    #[test]
     fn the_brief_prompt_carries_the_meeting_text_rule() {
         let rule = takeaway_template_app::MEETING_TEXT_RULE.trim();
         assert!(super::system_prompt("English").ends_with(rule));

@@ -727,7 +727,7 @@ fn chat_completions_body(provider: &str, model: &str, messages: Vec<Value>) -> V
 /// Gemini accepts an OpenAPI subset: no `additionalProperties` or `default`, and `enum`
 /// instead of `const`.
 /// Structured output: OpenRouter's JSON schema, plain JSON mode on other
-/// chat-completions servers, the Responses text format, Anthropic's forced `json` tool and
+/// chat-completions servers, the Responses text format, Anthropic's `json` tool and
 /// Gemini's response schema.
 fn structured_output(
     protocol: Protocol,
@@ -736,7 +736,13 @@ fn structured_output(
     body: &mut Value,
 ) {
     let schema = &structured.schema;
-    let tokens = structured.max_tokens;
+    let tokens = if provider == "takeaway" {
+        structured.max_tokens
+    } else {
+        // A person's own model may think first, out of this same limit. 4,000, not 4,096: some
+        // models stop at "4k".
+        structured.max_tokens.max(4_000)
+    };
     match protocol {
         Protocol::OpenAi => {
             body["max_tokens"] = json!(tokens);
@@ -753,16 +759,12 @@ fn structured_output(
         Protocol::Anthropic => {
             body["max_tokens"] = json!(tokens);
             body["tools"] = json!([{"name": "json", "description": "Respond with a JSON object.", "input_schema": schema}]);
-            body["tool_choice"] = if provider == "takeaway" {
-                // The hosted model refuses a forced tool call, so the instruction does the forcing.
-                body["system"] = json!(format!(
-                    "{}\n\nRespond only by calling the `json` tool, once.",
-                    body["system"].as_str().unwrap_or_default()
-                ));
-                json!({"type": "auto", "disable_parallel_tool_use": true})
-            } else {
-                json!({"type": "any", "disable_parallel_tool_use": true})
-            };
+            // Newer Claude models refuse a forced tool call, so the instruction does the forcing.
+            body["system"] = json!(format!(
+                "{}\n\nRespond only by calling the `json` tool, once.",
+                body["system"].as_str().unwrap_or_default()
+            ));
+            body["tool_choice"] = json!({"type": "auto", "disable_parallel_tool_use": true});
         }
         Protocol::Google => {
             body["generationConfig"] = json!({
@@ -1032,6 +1034,58 @@ mod tests {
         assert!(names.contains(&"edit_summary".to_owned()));
         assert!(!names.contains(&"apply_session_correction".to_owned()));
         assert!(!names.contains(&"move_meeting_contents".to_owned()));
+    }
+
+    fn structured_body(protocol: Protocol, provider: &str) -> Value {
+        let mut body = json!({"system": "Write a brief."});
+        let structured = Structured {
+            schema: json!({"type": "object"}),
+            max_tokens: 512,
+        };
+        structured_output(protocol, provider, &structured, &mut body);
+        body
+    }
+
+    #[test]
+    fn a_persons_own_model_gets_room_to_think_and_the_hosted_one_keeps_its_limit() {
+        for (protocol, provider, field, limit) in [
+            (Protocol::OpenAi, "openrouter", "/max_tokens", 4_000),
+            (Protocol::OpenAi, "cohere", "/max_tokens", 4_000),
+            (Protocol::OpenAi, "ollama", "/max_tokens", 4_000),
+            (Protocol::Responses, "openai", "/max_output_tokens", 4_000),
+            (
+                Protocol::Responses,
+                "azure_openai",
+                "/max_output_tokens",
+                4_000,
+            ),
+            (Protocol::Anthropic, "anthropic", "/max_tokens", 4_000),
+            (
+                Protocol::Google,
+                "google_generative_ai",
+                "/generationConfig/maxOutputTokens",
+                4_000,
+            ),
+            (Protocol::Anthropic, "takeaway", "/max_tokens", 512),
+        ] {
+            let body = structured_body(protocol, provider);
+            assert_eq!(body.pointer(field), Some(&json!(limit)), "{provider}");
+        }
+    }
+
+    #[test]
+    fn claude_is_asked_for_the_tool_and_never_forced() {
+        for provider in ["anthropic", "takeaway"] {
+            let body = structured_body(Protocol::Anthropic, provider);
+            assert_eq!(body["tool_choice"]["type"], "auto", "{provider}");
+            assert!(
+                body["system"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("calling the `json` tool, once."),
+                "{provider}"
+            );
+        }
     }
 
     #[test]
