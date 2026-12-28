@@ -476,7 +476,7 @@ impl ApplicationView {
             let result = startup.await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok((services, native, ai, recovery)) => {
-                    cx.set_global(services.clone());
+                    startup::publish_meetings(&services, &this.runtime, cx);
                     cx.set_global(ai);
                     cx.set_global(native.providers.clone());
                     crate::product::local::developers_view::install(&native.local, cx);

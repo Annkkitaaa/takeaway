@@ -23,6 +23,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{Result, ServiceError, Services, types::failure};
 
+mod compact;
+use compact::Recording;
+
 // Bump to rebuild `<vault>/search_index` when the indexed projection changes.
 const PROJECTION_VERSION: i64 = 4;
 const BATCH_SIZE: i64 = 64;
@@ -63,6 +66,10 @@ struct TestSearchHooks {
     in_blocking:
         std::collections::VecDeque<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
     blocking_entries: Option<Arc<std::sync::atomic::AtomicUsize>>,
+    in_merge: Option<(
+        tokio::sync::oneshot::Sender<()>,
+        tokio::sync::oneshot::Receiver<()>,
+    )>,
 }
 
 pub(crate) struct SearchService {
@@ -72,6 +79,8 @@ pub(crate) struct SearchService {
     search_permits: Arc<Semaphore>,
     initialized: AtomicBool,
     needs_rebuild: AtomicBool,
+    /// Set while a merge is wanted; says whether a recording is on.
+    compact: std::sync::Mutex<Option<Recording>>,
     #[cfg(test)]
     test_hooks: std::sync::Mutex<TestSearchHooks>,
 }
@@ -85,6 +94,7 @@ impl SearchService {
             search_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_SEARCHES)),
             initialized: AtomicBool::new(false),
             needs_rebuild: AtomicBool::new(false),
+            compact: Default::default(),
             #[cfg(test)]
             test_hooks: std::sync::Mutex::new(TestSearchHooks::default()),
         }
@@ -417,7 +427,13 @@ pub(crate) async fn run_indexer(services: Services) {
             drain_queue_locked(&services).await
         };
         match outcome {
-            Ok(DrainOutcome::Complete | DrainOutcome::Deferred) => {}
+            Ok(DrainOutcome::Complete) => {
+                services
+                    .search
+                    .compact_if_asked(&services.shutdown_requested)
+                    .await
+            }
+            Ok(DrainOutcome::Deferred) => {}
             Err(ServiceError::Closed) => return,
             Err(error) => {
                 tracing::error!(%error, "failed to update search index projection");
@@ -1258,7 +1274,7 @@ mod tests {
         }
     }
 
-    async fn exec(runtime: &RuntimeHandle, sql: &'static str) {
+    pub(super) async fn exec(runtime: &RuntimeHandle, sql: &'static str) {
         runtime
             .submit(move |services| async move {
                 services

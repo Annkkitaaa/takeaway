@@ -197,7 +197,10 @@ impl Db {
 }
 
 fn apply_internal_connect_policy(connect_options: SqliteConnectOptions) -> SqliteConnectOptions {
-    connect_options.busy_timeout(SQLITE_BUSY_TIMEOUT)
+    // Overwrites freed pages with zeros.
+    connect_options
+        .busy_timeout(SQLITE_BUSY_TIMEOUT)
+        .pragma("secure_delete", "ON")
 }
 
 fn apply_internal_pool_policy(pool_options: SqlitePoolOptions) -> SqlitePoolOptions {
