@@ -705,7 +705,13 @@ mod tests {
         });
         show("s", cx);
         assert!(menu(cx));
-        assert!(note.read_with(cx, |note, _| note.share.at.get() != Default::default()));
+        // The menu hangs under the button as painted, not where it was before the first paint.
+        note.read_with(cx, |note, _| {
+            let button = note.share.at.get();
+            assert_ne!(button, Default::default());
+            let under = gpui::point(button.left(), button.bottom() + px(4.));
+            assert_eq!(note.tab_menu.as_ref().map(|menu| menu.0), Some(under));
+        });
         note.update(cx, |note, _| note.tab_menu = None);
 
         // Asked for one note, then another opened: the menu never turns up by itself.
