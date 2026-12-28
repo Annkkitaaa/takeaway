@@ -471,10 +471,15 @@ mod tests {
     fn leaving_or_hiding_drops_what_was_still_on_its_way(cx: &mut gpui::TestAppContext) {
         cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: directory.path().join("card.sqlite"),
-        })
-        .unwrap();
+        let start = || {
+            RuntimeHandle::start(desktop_runtime::Profile {
+                database: directory.path().join("card.sqlite"),
+            })
+            .unwrap()
+        };
+        // Opened once to write the row: the library answers Busy until it is ready.
+        let (runtime, ready) = start();
+        futures::executor::block_on(ready.receive()).unwrap();
         futures::executor::block_on(
             runtime
                 .submit(|services| async move {
@@ -492,6 +497,8 @@ mod tests {
                 .receive(),
         )
         .unwrap();
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+        let (runtime, ready) = start();
         let lane = LaneContext {
             runtime: runtime.clone(),
         };
