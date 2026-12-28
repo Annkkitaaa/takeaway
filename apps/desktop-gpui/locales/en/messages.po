@@ -3007,3 +3007,51 @@ msgstr "Connect Zapier"
 #: src/workspace/open_note/slack_preview.rs
 msgid "Send to Zapier"
 msgstr "Send to Zapier"
+
+msgid "Getting started"
+msgstr "Getting started"
+
+msgid "Not done"
+msgstr "Not done"
+
+msgid "Calendar connected"
+msgstr "Calendar connected"
+
+msgid "Connect your calendar"
+msgstr "Connect your calendar"
+
+msgid "Record one minute"
+msgstr "Record one minute"
+
+msgid "Say anything. Your notes are ready right after."
+msgstr "Say anything. Your notes are ready right after."
+
+msgid "Say anything, then press Stop."
+msgstr "Say anything, then press Stop."
+
+msgid "First recording made"
+msgstr "First recording made"
+
+msgid "Share your first notes"
+msgstr "Share your first notes"
+
+msgid "First notes shared"
+msgstr "First notes shared"
+
+msgid "First notes ready to send"
+msgstr "First notes ready to send"
+
+msgid "Your next meeting"
+msgstr "Your next meeting"
+
+msgid "Connect your calendar to see your next meeting here."
+msgstr "Connect your calendar to see your next meeting here."
+
+msgid "Takeaway reminds you 2 minutes before."
+msgstr "Takeaway reminds you 2 minutes before."
+
+msgid "First meeting recorded"
+msgstr "First meeting recorded"
+
+msgid "{done} of {total}"
+msgstr "{done} of {total}"

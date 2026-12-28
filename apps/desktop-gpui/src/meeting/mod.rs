@@ -45,8 +45,8 @@ use crate::ui::{
 use capture::{CaptureService, Phase};
 use desktop_runtime::{CancellationToken, Generation, ServiceError, SessionId};
 use gpui::{
-    Context, Entity, EventEmitter, Global, Render, SharedString, Subscription, Task, Window, div,
-    prelude::*,
+    App, Context, Entity, EventEmitter, Global, Render, SharedString, Subscription, Task, Window,
+    div, prelude::*,
 };
 use model::{Transcript, Word, failure};
 use store::{SpeakerAssignment, SpeakerScope, TranscriptStore};
@@ -60,6 +60,14 @@ pub struct MeetingServices {
     pub vault: std::path::PathBuf,
 }
 impl Global for MeetingServices {}
+
+/// Says whether a recording is on, for background work that keeps out of its way.
+pub(crate) fn recording_probe(cx: &App) -> Arc<dyn Fn() -> bool + Send + Sync> {
+    let probe = cx
+        .try_global::<MeetingServices>()
+        .map(|services| services.capture.active_probe());
+    probe.unwrap_or_else(|| Arc::new(|| false))
+}
 
 enum Editor {
     Word {

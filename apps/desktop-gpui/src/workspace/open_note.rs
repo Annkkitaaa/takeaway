@@ -7,6 +7,7 @@ mod follow_up;
 mod meeting_info;
 pub(super) mod meeting_records;
 mod memo;
+mod skeleton;
 mod slack_preview;
 mod summary;
 mod versions;
@@ -17,6 +18,7 @@ pub(crate) use meeting_info::description as event_description;
 pub(crate) use meeting_info::description_links as event_description_links;
 pub(crate) use summary::{SummaryEvent, SummaryJobs};
 
+use skeleton::loading_skeleton;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -73,6 +75,8 @@ use export_modal::{ExportEvent, ExportModal};
 use meeting_info::{MeetingInfo, MeetingInfoEvent};
 
 pub struct NoteView {
+    /// Share opens by itself once this note shows.
+    share_on_open: Option<SessionId>,
     runtime: RuntimeHandle,
     title: Entity<TextInput>,
     current: Option<Arc<OpenSession>>,
@@ -600,6 +604,7 @@ impl NoteView {
             },
         );
         Self {
+            share_on_open: None,
             runtime,
             title,
             current: None,
@@ -1039,14 +1044,19 @@ impl NoteView {
     }
 
     pub fn open(&mut self, id: SessionId, cx: &mut Context<Self>) {
+        if self.share_on_open.as_ref() != Some(&id) {
+            self.share_on_open = None;
+        }
         if self.has_unsaved_title(cx) {
             self.message = "Save or restore your title before changing notes.".into();
             cx.notify();
+            self.share_on_open = None;
             return;
         }
         if self.has_unsaved_summary(cx) {
             self.message = "Save or restore your summary edits before changing notes.".into();
             cx.notify();
+            self.share_on_open = None;
             return;
         }
         self.cancellation.cancel();
@@ -1069,6 +1079,7 @@ impl NoteView {
                 match result {
                     Ok(session) => {
                         if this.has_unsaved_title(cx) || this.has_unsaved_summary(cx) {
+                            this.share_on_open = None;
                             this.message =
                                 "The note changed while opening another. Save or restore it first."
                                     .into();
@@ -1079,6 +1090,7 @@ impl NoteView {
                         }
                     }
                     Err(error) => {
+                        this.share_on_open = None;
                         this.message = error.to_string();
                         cx.emit(NoteEvent::Failed);
                         cx.notify();
@@ -3565,37 +3577,6 @@ fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
         .text_color(color)
 }
 
-/// The loading bars, without the pulse.
-fn loading_skeleton(colors: Theme) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .px_4()
-        .py_5()
-        .child(
-            div()
-                .h_5()
-                .w(gpui::relative(0.6))
-                .rounded(radius::SM)
-                .bg(colors.muted),
-        )
-        .child(
-            div()
-                .h_4()
-                .w(gpui::relative(0.8))
-                .rounded(radius::SM)
-                .bg(colors.muted.opacity(0.8)),
-        )
-        .child(
-            div()
-                .h_4()
-                .w(gpui::relative(2. / 3.))
-                .rounded(radius::SM)
-                .bg(colors.muted.opacity(0.7)),
-        )
-}
-
 impl Drop for NoteView {
     fn drop(&mut self) {
         self.cancellation.cancel();
@@ -3610,18 +3591,12 @@ impl Render for NoteView {
             return gate;
         }
         self.refresh_details_lock(cx);
+        self.share_if_asked(window, cx);
         let colors = theme(window);
         let compact_header = self.compact_header;
         let entity = cx.entity().downgrade();
         let pending = self.details_pending();
-        // Hiding the body drops the memo editor's focus, which a freshly opened note starts with.
-        if let Some(memo) = self.memo_editor().map(|memo| memo.focus_handle(cx)) {
-            if pending {
-                self.refocus_memo |= memo.is_focused(window);
-            } else if std::mem::take(&mut self.refocus_memo) {
-                window.defer(cx, move |window, cx| memo.focus(window, cx));
-            }
-        }
+        self.keep_memo_focus(pending, window, cx);
         let ready = self.current.is_some() && !self.loading && !pending;
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);

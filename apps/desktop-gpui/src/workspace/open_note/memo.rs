@@ -4,7 +4,7 @@
 use std::sync::LazyLock;
 
 use desktop_runtime::SessionId;
-use gpui::{AnyElement, Context, Entity, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, Entity, Focusable, SharedString, Window, div, prelude::*, px};
 use regex::Regex;
 use serde_json::json;
 
@@ -108,6 +108,22 @@ pub(super) fn memo_templates(
 }
 
 impl NoteView {
+    pub(super) fn keep_memo_focus(
+        &mut self,
+        pending: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Hiding the body drops the memo editor's focus, which a freshly opened note starts with.
+        if let Some(memo) = self.memo_editor().map(|memo| memo.focus_handle(cx)) {
+            if pending {
+                self.refocus_memo |= memo.is_focused(window);
+            } else if std::mem::take(&mut self.refocus_memo) {
+                window.defer(cx, move |window, cx| memo.focus(window, cx));
+            }
+        }
+    }
+
     /// The memo editor when it is the one this note shows.
     pub(super) fn memo_editor(&self) -> Option<Entity<EditorPane>> {
         self.content.clone()?.downcast::<EditorPane>().ok()

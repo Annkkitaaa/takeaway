@@ -31,6 +31,8 @@ use gpui::{
 
 #[path = "screens/coming.rs"]
 mod coming;
+#[path = "screens/getting_started.rs"]
+mod getting_started;
 const WINDOW: (f32, f32) = (1080., 720.);
 
 fn main() {
@@ -95,14 +97,9 @@ fn main() {
         .unwrap()
     };
     settle(&mut cx);
-    // Before seeding there is no language model, so chat shows its setup prompt.
-    chat(&mut cx, window, |chat, window, cx| {
-        chat.event(ChatEvent::Open, window, cx)
-    });
-    capture(&mut cx, window, &out, "chat-setup");
-    chat(&mut cx, window, |chat, window, cx| {
-        chat.event(ChatEvent::Close, window, cx)
-    });
+    if getting_started::before_seeding(&mut cx, window, &runtime, &out) {
+        return;
+    }
     seed(&runtime, &out);
     settle(&mut cx);
     if coming::only_one_scene(&mut cx, window, &runtime, &out) {

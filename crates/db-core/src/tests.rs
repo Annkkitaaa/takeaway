@@ -436,3 +436,38 @@ async fn open_memory_clamps_max_connections_to_one() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn freed_pages_are_zeroed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.db");
+    let db = Db::open(DbOpenOptions {
+        storage: DbStorage::Local(&path),
+        journal_mode_wal: true,
+        foreign_keys: true,
+        max_connections: Some(1),
+    })
+    .await
+    .unwrap();
+    let holds = |word: &[u8]| {
+        std::fs::read(&path)
+            .unwrap()
+            .windows(word.len())
+            .any(|bytes| bytes == word)
+    };
+    let run = async |sql: &'static str| {
+        sqlx::query(sql).execute(db.pool()).await.unwrap();
+    };
+    run("CREATE TABLE notes (body TEXT)").await;
+    sqlx::query("INSERT INTO notes VALUES (?)")
+        .bind("filler ".repeat(5_000))
+        .execute(db.pool())
+        .await
+        .unwrap();
+    run("PRAGMA wal_checkpoint(TRUNCATE)").await;
+    assert!(holds(b"filler"));
+
+    run("UPDATE notes SET body = 'short'").await;
+    run("PRAGMA wal_checkpoint(TRUNCATE)").await;
+    assert!(!holds(b"filler"));
+}

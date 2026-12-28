@@ -8008,6 +8008,7 @@ dependencies = [
 name = "search-core"
 version = "0.1.0"
 dependencies = [
+ "fs4",
  "language",
  "serde",
  "tantivy",
