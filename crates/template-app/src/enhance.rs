@@ -145,6 +145,18 @@ mod tests {
     }
 
     #[test]
+    fn test_default_format_writes_said_days_and_does_not_guess_pronouns() {
+        let rendered = render_enhance_system(&EnhanceSystem {
+            language: Some("en".to_string()),
+            format_override: String::new(),
+        })
+        .unwrap();
+
+        assert!(rendered.contains("Write a task's day as it was said."));
+        assert!(rendered.contains("Refer to a person by name or as \"they\"."));
+    }
+
+    #[test]
     fn test_default_format_asks_for_checkboxes_only_when_a_person_has_something_to_do() {
         let rendered = render_enhance_system(&EnhanceSystem {
             language: Some("en".to_string()),
