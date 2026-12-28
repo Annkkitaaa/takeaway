@@ -178,3 +178,6 @@ pub async fn mark_shared(runtime: &RuntimeHandle, session: &SessionId, how: Shar
     )
     .await
 }
+
+#[cfg(test)]
+mod tests;

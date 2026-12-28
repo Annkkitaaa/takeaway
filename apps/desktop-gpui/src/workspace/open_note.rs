@@ -7,6 +7,7 @@ mod follow_up;
 mod meeting_info;
 pub(super) mod meeting_records;
 mod memo;
+mod skeleton;
 mod slack_preview;
 mod summary;
 mod versions;
@@ -17,6 +18,7 @@ pub(crate) use meeting_info::description as event_description;
 pub(crate) use meeting_info::description_links as event_description_links;
 pub(crate) use summary::{SummaryEvent, SummaryJobs};
 
+use skeleton::loading_skeleton;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -3575,37 +3577,6 @@ fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
         .text_color(color)
 }
 
-/// The loading bars, without the pulse.
-fn loading_skeleton(colors: Theme) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .px_4()
-        .py_5()
-        .child(
-            div()
-                .h_5()
-                .w(gpui::relative(0.6))
-                .rounded(radius::SM)
-                .bg(colors.muted),
-        )
-        .child(
-            div()
-                .h_4()
-                .w(gpui::relative(0.8))
-                .rounded(radius::SM)
-                .bg(colors.muted.opacity(0.8)),
-        )
-        .child(
-            div()
-                .h_4()
-                .w(gpui::relative(2. / 3.))
-                .rounded(radius::SM)
-                .bg(colors.muted.opacity(0.7)),
-        )
-}
-
 impl Drop for NoteView {
     fn drop(&mut self) {
         self.cancellation.cancel();
@@ -3625,14 +3596,7 @@ impl Render for NoteView {
         let compact_header = self.compact_header;
         let entity = cx.entity().downgrade();
         let pending = self.details_pending();
-        // Hiding the body drops the memo editor's focus, which a freshly opened note starts with.
-        if let Some(memo) = self.memo_editor().map(|memo| memo.focus_handle(cx)) {
-            if pending {
-                self.refocus_memo |= memo.is_focused(window);
-            } else if std::mem::take(&mut self.refocus_memo) {
-                window.defer(cx, move |window, cx| memo.focus(window, cx));
-            }
-        }
+        self.keep_memo_focus(pending, window, cx);
         let ready = self.current.is_some() && !self.loading && !pending;
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);

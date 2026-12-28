@@ -3,6 +3,7 @@
 use chrono::{DateTime, Datelike, NaiveDate, TimeDelta, Utc};
 use chrono_tz::Tz;
 use gpui::{AnyElement, App, Context, FontWeight, Hsla, SharedString, Window, div, prelude::*, px};
+use std::sync::Arc;
 
 use super::{
     shell::WorkspaceView,
@@ -496,18 +497,9 @@ impl WorkspaceView {
                                         }),
                                 ),
                         )
-                        .when(
-                            startable(event, now) && in_card.as_ref() != Some(&event.id),
-                            |row| {
-                                row.child(Self::home_button(
-                                    SharedString::from(format!("home-start-{}", event.id)),
-                                    crate::i18n::t_resolved("Start now", cx).text,
-                                    true,
-                                    move |this, _, cx| this.open_event(id.clone(), true, cx),
-                                    window,
-                                    cx,
-                                ))
-                            },
+                        .children(
+                            (startable(event, now) && in_card.as_ref() != Some(&event.id))
+                                .then(|| Self::start_now_button(id, window, cx)),
                         ),
                 );
             }
@@ -568,6 +560,18 @@ impl WorkspaceView {
                 )
                 .into_any_element(),
         )
+    }
+
+    fn start_now_button(id: Arc<str>, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        Self::home_button(
+            SharedString::from(format!("home-start-{id}")),
+            crate::i18n::t_resolved("Start now", cx).text,
+            true,
+            move |this, _, cx| this.open_event(id.clone(), true, cx),
+            window,
+            cx,
+        )
+        .into_any_element()
     }
 
     pub(super) fn home_button(

@@ -3,7 +3,29 @@
 
 use super::*;
 
-pub(super) fn capture_card(
+/// The pictures taken before the seed. True when only the getting started card was asked for.
+pub(super) fn before_seeding(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) -> bool {
+    // Before seeding there is no language model, so chat shows its setup prompt.
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::Open, window, cx)
+    });
+    capture(cx, window, out, "chat-setup");
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::Close, window, cx)
+    });
+    let only = std::env::var("TAKEAWAY_SCREENS_ONLY").as_deref() == Ok("getting-started");
+    if only {
+        capture_card(cx, window, runtime, out);
+    }
+    only
+}
+
+fn capture_card(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
     runtime: &RuntimeHandle,

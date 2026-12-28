@@ -4,6 +4,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use takeaway_fs_sync_core::path::session_dir_name;
+use takeaway_storage::StorageRuntime;
 
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError, SessionId};
 use serde_json::{Value, json};
@@ -343,6 +344,34 @@ pub fn session_directory(vault: &Path, session: &SessionId) -> Result<PathBuf> {
     let directory = sessions.join(name.as_ref());
     reject_symlink(&directory)?;
     Ok(directory)
+}
+
+/// The finalized recording's path, only when it really is inside the session's folder.
+pub async fn finalized_session_audio(
+    storage: &Arc<dyn StorageRuntime>,
+    session: &SessionId,
+    raw_audio_path: &str,
+) -> Option<PathBuf> {
+    let vault = storage.vault_base().ok()?;
+    let session_for_audio = session.clone();
+    let raw_path = PathBuf::from(raw_audio_path);
+    match tokio::task::spawn_blocking(move || {
+        validate_session_audio_path(&vault, &session_for_audio, &raw_path)
+    })
+    .await
+    .map_err(failure)
+    .and_then(|result| result)
+    {
+        Ok(validated) => Some(validated),
+        Err(validation_error) => {
+            tracing::warn!(
+                session_id = %session.0,
+                %validation_error,
+                "ignoring finalized audio path outside resolved session directory"
+            );
+            None
+        }
+    }
 }
 
 /// Validates that a finalized recording path reported by capture lifecycle lies directly inside

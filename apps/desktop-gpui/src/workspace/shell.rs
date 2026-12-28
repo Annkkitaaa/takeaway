@@ -48,6 +48,14 @@ pub(super) enum Navigate {
     History(bool),
 }
 
+/// The timeline lists the whole library; the runtime orders it.
+fn whole_library() -> LibraryQuery {
+    LibraryQuery {
+        limit: u32::MAX,
+        ..LibraryQuery::default()
+    }
+}
+
 pub struct WorkspaceView {
     pub(super) runtime: RuntimeHandle,
     pub(super) focus: FocusHandle,
@@ -367,11 +375,7 @@ impl WorkspaceView {
             chat,
             navigation,
             sidebar: SidebarState::default(),
-            // The timeline lists the whole library; the runtime orders it.
-            query: LibraryQuery {
-                limit: u32::MAX,
-                ..LibraryQuery::default()
-            },
+            query: whole_library(),
             page: None,
             generation: Generation::default(),
             cancellation: CancellationToken::new(),

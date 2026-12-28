@@ -97,16 +97,7 @@ fn main() {
         .unwrap()
     };
     settle(&mut cx);
-    // Before seeding there is no language model, so chat shows its setup prompt.
-    chat(&mut cx, window, |chat, window, cx| {
-        chat.event(ChatEvent::Open, window, cx)
-    });
-    capture(&mut cx, window, &out, "chat-setup");
-    chat(&mut cx, window, |chat, window, cx| {
-        chat.event(ChatEvent::Close, window, cx)
-    });
-    if std::env::var("TAKEAWAY_SCREENS_ONLY").as_deref() == Ok("getting-started") {
-        getting_started::capture_card(&mut cx, window, &runtime, &out);
+    if getting_started::before_seeding(&mut cx, window, &runtime, &out) {
         return;
     }
     seed(&runtime, &out);
