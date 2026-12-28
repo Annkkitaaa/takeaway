@@ -14,7 +14,7 @@ Open a note and click **Share** at the top. In a narrow window, the same choices
 
 Until you connect Slack or Zapier, the menu shows **Connect Slack** and **Connect Zapier**. Choosing one opens the **Connections** page.
 
-Sharing needs clean notes, so the choices are grey until the note has some. **Share** is hidden while you record. For a locked note, press **View note** first.
+Sharing needs clean notes, so **Email follow-up**, **Send to Slack** and **Send to Zapier** are grey until the note has some. **Share** is hidden while you record. For a locked note, press **View note** first.
 
 If a note has more than one set of clean notes, Takeaway uses the one you have open. From another tab, it uses the first one.
 
