@@ -75,6 +75,18 @@ pub(super) fn capture_card(
          support team about the onboarding rewrite, the pricing page and what we ship in spring'",
     );
     show(cx, "getting-started-long-title");
+    // Later, the reminder follows the long title and must be whole.
+    sql(
+        runtime,
+        "UPDATE events SET started_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', 'localtime', 'start of day', '+1 day', '+10 hours', 'utc'),
+            ended_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', 'localtime', 'start of day', '+1 day', '+11 hours', 'utc')",
+    );
+    show(cx, "getting-started-long-title-tomorrow");
+    sql(
+        runtime,
+        "UPDATE events SET started_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+5 minutes'),
+            ended_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+35 minutes')",
+    );
     let any: AnyWindowHandle = window.into();
     zoom_window(cx, any, size(px(WINDOW.0), px(WINDOW.1)), 1.5);
     show(cx, "getting-started-larger-text");

@@ -29,7 +29,20 @@ struct Step {
     later: bool,
     title: SharedString,
     detail: Option<SharedString>,
+    /// Follows the detail and is never cut: the detail gives way instead.
+    reminder: Option<SharedString>,
     button: Option<(&'static str, &'static str, Act)>,
+}
+
+impl Step {
+    /// The detail and the reminder, as one line of words.
+    fn said(&self) -> Option<String> {
+        let detail = self.detail.as_ref()?;
+        Some(match &self.reminder {
+            Some(reminder) => format!("{detail} {reminder}"),
+            None => detail.to_string(),
+        })
+    }
 }
 
 /// The step whose button stands out: a meeting that starts now, else the first one open.
@@ -46,6 +59,7 @@ fn done(title: SharedString) -> Step {
         later: false,
         title,
         detail: None,
+        reminder: None,
         button: None,
     }
 }
@@ -104,6 +118,7 @@ impl WorkspaceView {
             later: true,
             title: t("Your next meeting"),
             detail: None,
+            reminder: None,
             button: None,
         };
         if !card.calendar {
@@ -147,13 +162,12 @@ impl WorkspaceView {
                 Act::Start(event.id.clone()),
             ));
         }
-        step.detail = Some(
-            if card.reminds && event.start > now && !startable(event, now) {
-                format!("{name}. {}", t("Takeaway reminds you 2 minutes before.")).into()
-            } else {
-                name
-            },
-        );
+        if card.reminds && event.start > now && !startable(event, now) {
+            step.detail = Some(format!("{name}.").into());
+            step.reminder = Some(t("Takeaway reminds you 2 minutes before."));
+        } else {
+            step.detail = Some(name);
+        }
         step
     }
 
@@ -164,6 +178,7 @@ impl WorkspaceView {
             later: false,
             title: t(title),
             detail: None,
+            reminder: None,
             button: None,
         };
         let calendar = if card.calendar {
@@ -245,7 +260,7 @@ impl WorkspaceView {
             } else {
                 todo_word.text
             };
-            let spoken = match &step.detail {
+            let spoken = match step.said() {
                 Some(detail) => format!("{}. {detail} {state}", step.title),
                 None => format!("{}. {state}", step.title),
             };
@@ -312,13 +327,20 @@ impl WorkspaceView {
                                     .child(step.title),
                             )
                             .children(step.detail.map(|detail| {
-                                div()
-                                    .line_clamp(2)
-                                    .text_ellipsis()
+                                let line = div()
                                     .text_xs()
                                     .line_height(px(16.))
-                                    .text_color(colors.muted_foreground)
-                                    .child(detail)
+                                    .text_color(colors.muted_foreground);
+                                match step.reminder {
+                                    // One line for the name, so the sentence after it is whole.
+                                    Some(reminder) => line
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap_x_1()
+                                        .child(div().max_w_full().truncate().child(detail))
+                                        .child(reminder),
+                                    None => line.line_clamp(2).text_ellipsis().child(detail),
+                                }
                             })),
                     )
                     .children(button),
@@ -426,7 +448,7 @@ mod tests {
                 .map(|step| {
                     (
                         step.title.to_string(),
-                        step.detail.map(|detail| detail.to_string()),
+                        step.said(),
                         step.button.map(|button| button.1),
                     )
                 })
@@ -458,6 +480,7 @@ mod tests {
             later: false,
             title: "".into(),
             detail: None,
+            reminder: None,
             button: act.map(|act| ("id", "label", act)),
         };
         let start = || Act::Start("e".into());
