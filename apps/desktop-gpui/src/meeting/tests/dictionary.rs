@@ -185,3 +185,81 @@ async fn summary_context_drops_empty_or_blank_guest_job_titles() {
     assert!(!prompt.contains("Farida ("), "{prompt}");
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn summary_context_records_a_live_capture_day_and_no_import_day() {
+    const STARTED_MS: i64 = 1_766_000_000_000;
+    let expected = chrono::DateTime::from_timestamp_millis(STARTED_MS)
+        .unwrap()
+        .with_timezone(&chrono::Local)
+        .format("%A, %-d %B %Y")
+        .to_string();
+    let fixture = Fixture::new().await;
+    fixture
+        .sql(
+            "UPDATE transcripts SET source = 'live_capture', started_at_ms = ? WHERE id = ?",
+            vec![json!(STARTED_MS), json!(fixture.transcript)],
+        )
+        .await;
+    let (_, context) = crate::meeting::context::load_summary(
+        &fixture.runtime,
+        fixture.session.clone(),
+        None,
+        None,
+        false,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        context.user.session.recorded_on.as_deref(),
+        Some(expected.as_str())
+    );
+    fixture
+        .sql(
+            "INSERT INTO transcripts (id, session_id, source, started_at_ms) VALUES ('batch-1', ?, 'batch_transcription', ?)",
+            vec![json!(fixture.session), json!(STARTED_MS + 1)],
+        )
+        .await;
+    let (_, context) = crate::meeting::context::load_summary(
+        &fixture.runtime,
+        fixture.session.clone(),
+        None,
+        None,
+        false,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(context.user.session.recorded_on, None);
+    fixture.close().await;
+
+    let event_fixture = Fixture::new().await;
+    event_fixture
+        .sql(
+            "UPDATE transcripts SET source = 'live_capture', started_at_ms = ? WHERE id = ?",
+            vec![json!(STARTED_MS), json!(event_fixture.transcript)],
+        )
+        .await;
+    event_fixture
+        .sql(
+            r#"UPDATE sessions SET event_json = '{"title":"Made-up call"}' WHERE id = ?"#,
+            vec![json!(event_fixture.session)],
+        )
+        .await;
+    let (_, context) = crate::meeting::context::load_summary(
+        &event_fixture.runtime,
+        event_fixture.session.clone(),
+        None,
+        None,
+        false,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        context.user.session.recorded_on.as_deref(),
+        Some(expected.as_str())
+    );
+    event_fixture.close().await;
+}

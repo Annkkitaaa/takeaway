@@ -461,6 +461,11 @@ async fn snapshot(
         let meeting_chat = Some(super::schedule::records::chat_markdown(&super::schedule::records::parse_chat(&chat))).filter(|chat| !chat.is_empty());
         let rows = services.executor.execute("SELECT memo FROM transcripts WHERE session_id = ? AND deleted_at IS NULL ORDER BY started_at_ms, id LIMIT 1".into(), vec![json!(session)]).await.map_err(failure)?;
         let pre_memo = rows.first().and_then(|row| row["memo"].as_str()).unwrap_or_default().to_owned();
+        let rows = services.executor.execute("SELECT CASE WHEN COUNT(*) = SUM(source = 'live_capture') THEN MIN(started_at_ms) END AS started FROM transcripts WHERE session_id = ? AND deleted_at IS NULL".into(), vec![json!(session)]).await.map_err(failure)?;
+        let recorded_on = rows.first()
+            .and_then(|row| row["started"].as_i64())
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .map(|time| time.with_timezone(&chrono::Local).format("%A, %-d %B %Y").to_string());
         let rows = services.executor.execute("SELECT id, role, content, parts_json FROM chat_messages WHERE chat_group_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 20".into(), vec![json!(session)]).await.map_err(failure)?;
         let mut history = Vec::new();
         for row in rows.into_iter().rev() {
@@ -472,7 +477,7 @@ async fn snapshot(
         }
         let recording_pauses = recording_pauses(string(row, "metadata_json")?);
         Ok(Some(Snapshot {
-            session: Session { title: Some(title), started_at: Some(string(row, "created_at")?.into()), ended_at: None, event: event_name.map(|name| takeaway_template_app::Event { name }) },
+            session: Session { title: Some(title), started_at: Some(string(row, "created_at")?.into()), ended_at: None, event: event_name.map(|name| takeaway_template_app::Event { name }), recorded_on },
             recording_pauses, memo, pre_memo, participants, template, summary, history, meeting_chat,
         }))
     })?.receive().await
