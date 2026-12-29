@@ -208,6 +208,15 @@ def passed_in_pull_request(sha):
         return False
 
 
+def builds_saved():
+    """Only a staging push that runs the Mac lanes saves their builds, so one with none saved must run them."""
+    try:
+        keys = [cache["key"] for cache in api("caches?ref=refs/heads/staging&key=ci-deps-v2-&per_page=100")["actions_caches"]]
+        return all(any(key.startswith(f"ci-deps-v2-{job}-xcode-") for key in keys) for job in MAC)
+    except Exception:
+        return False
+
+
 def same_as_staging(sha):
     """For the CI run on main: can the heavy lanes be skipped? False on any doubt. The deploy gate decides again on its own."""
     try:
@@ -222,7 +231,7 @@ if __name__ == "__main__":
         is_main_push = os.environ.get("GITHUB_EVENT_NAME") == "push" and os.environ.get("GITHUB_REF") == "refs/heads/main"
         same = is_main_push and same_as_staging(os.environ["GITHUB_SHA"])
         is_staging_push = os.environ.get("GITHUB_EVENT_NAME") == "push" and os.environ.get("GITHUB_REF") == "refs/heads/staging"
-        proven = is_staging_push and passed_in_pull_request(os.environ["GITHUB_SHA"])
+        proven = is_staging_push and passed_in_pull_request(os.environ["GITHUB_SHA"]) and builds_saved()
         with open(os.environ["GITHUB_OUTPUT"], "a") as out:
             out.write(f"same={'true' if same else 'false'}\nmac-proven={'true' if proven else 'false'}\n")
         print(f"same={same} mac-proven={proven}")

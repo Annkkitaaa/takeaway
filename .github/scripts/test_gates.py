@@ -566,30 +566,59 @@ class BaseTests(unittest.TestCase):
                         lengths.main()
 
 
+class BuildsSavedTests(unittest.TestCase):
+    """A staging push may skip the Mac lanes only while their builds are saved; it is the only run that saves them."""
+
+    def saved(self, *keys):
+        with patch.object(require_ci, "api", return_value={"actions_caches": [{"key": key} for key in keys]}):
+            return require_ci.builds_saved()
+
+    def test_every_mac_job_needs_its_own(self):
+        app, crates = "ci-deps-v2-app-checks-xcode-26.3-a", "ci-deps-v2-crates-checks-xcode-26.3-a"
+        self.assertTrue(self.saved(app, crates))
+        for keys in ((), (app,), (crates,), (app, "ci-deps-v2-crates-checks-test-xcode-26.3-a")):
+            with self.subTest(keys=keys):
+                self.assertFalse(self.saved(*keys))
+
+    def test_any_doubt_runs_the_lanes(self):
+        with patch.object(require_ci, "api", side_effect=subprocess.CalledProcessError(1, "gh")):
+            self.assertFalse(require_ci.builds_saved())
+
+
 class PruneTests(unittest.TestCase):
     def cache(self, key, day, ref="refs/heads/staging", id_=None):
         return {"id": id_ or hash((key, day)) % 10**6, "key": key, "created_at": f"2026-12-{day:02d}T00:00:00Z", "ref": ref}
 
-    def test_keeps_the_newest_per_job_and_never_matches_deploy_caches(self):
+    def test_keeps_the_newest_of_each_kind_and_never_touches_production(self):
         caches = [
             self.cache("ci-deps-v2-app-checks-xcode-26.2-lock-a", 1),
             self.cache("ci-deps-v2-app-checks-xcode-26.2-lock-b", 3),
             self.cache("ci-deps-v2-crates-checks-xcode-26.2-lock-a", 1),
             self.cache("ci-deps-v2-crates-checks-xcode-26.2-lock-b", 2),
             self.cache("staging-rust-v3-macOS-abc", 1),
+            self.cache("staging-rust-v3-macOS-def", 2),
+            self.cache("staging-rust-v3-macOS-pr", 9, ref="refs/pull/7/merge"),
             self.cache("production-rust-abc", 1),
+            self.cache("production-rust-def", 2),
             self.cache("ci-deps-v2-app-checks-lint-xcode-26.2-lock-a", 1),
             self.cache("ci-deps-v2-app-checks-xcode-26.2-lock-c", 9, ref="refs/pull/7/merge"),
         ]
         delete, keep = prune_ci_caches.stale(caches)
         self.assertEqual(sorted(c["key"] for c in delete), [
+            "ci-deps-v2-app-checks-lint-xcode-26.2-lock-a",  # a job that no longer exists
             "ci-deps-v2-app-checks-xcode-26.2-lock-a",
             "ci-deps-v2-crates-checks-xcode-26.2-lock-a",
+            "staging-rust-v3-macOS-abc",
         ])
-        self.assertEqual(len(keep), 2)
-        self.assertFalse(any(c["key"].startswith(("staging-rust", "production-rust")) for c in delete))
+        self.assertEqual(len(keep), 3)
+
+    def test_it_runs_even_when_the_mac_jobs_are_skipped(self):
+        yml = (Path(__file__).parent.parent / "workflows" / "ci.yml").read_text()
+        job = re.search(r"(?ms)^  prune-ci-caches:\n(.*?)(?=^  [a-z#])", yml).group(1)
+        self.assertNotIn("needs:", job)
+        self.assertIn("if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/staging' }}", job)
 
     def test_reads_every_page_of_the_listing(self):
         pages = '{"actions_caches":[{"id":1}]}\n{"actions_caches":[{"id":2}]}\n'
         with patch.object(prune_ci_caches, "api", return_value=pages):
-            self.assertEqual([c["id"] for c in prune_ci_caches.listed("o/r")], [1, 2])
+            self.assertEqual([c["id"] for c in prune_ci_caches.listed("o/r", "ci-deps-v2-")], [1, 2])
