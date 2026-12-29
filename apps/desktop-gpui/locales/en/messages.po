@@ -5,39 +5,6 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Language: en\n"
 
-msgid "1 person"
-msgstr "1 person"
-
-msgid "Add name"
-msgstr "Add name"
-
-msgid "Add name for {name}"
-msgstr "Add name for {name}"
-
-msgid "Change"
-msgstr "Change"
-
-msgid "Change {name}"
-msgstr "Change {name}"
-
-msgid "Invited"
-msgstr "Invited"
-
-msgid "Names come from the calendar invite and from what people said. Nothing changes until you press the button."
-msgstr "Names come from the calendar invite and from what people said. Nothing changes until you press the button."
-
-msgid "Not on the invite"
-msgstr "Not on the invite"
-
-msgid "Not sure who this is"
-msgstr "Not sure who this is"
-
-msgid "Pause {name}"
-msgstr "Pause {name}"
-
-msgid "Play {name}"
-msgstr "Play {name}"
-
 msgid "Still transcribing the rest of this meeting."
 msgstr "Still transcribing the rest of this meeting."
 
@@ -46,15 +13,6 @@ msgstr "The rest is waiting for more hours. It starts again on its own."
 
 msgid "The rest is waiting. It starts again on its own."
 msgstr "The rest is waiting. It starts again on its own."
-
-msgid "Use all {count} names"
-msgstr "Use all {count} names"
-
-msgid "Use both names"
-msgstr "Use both names"
-
-msgid "Use this name"
-msgstr "Use this name"
 
 msgid "We couldn't finish this transcript. Your audio is safe on this Mac."
 msgstr "We couldn't finish this transcript. Your audio is safe on this Mac."
@@ -1914,8 +1872,56 @@ msgstr "Summary format cannot be empty."
 msgid "Couldn't write your notes"
 msgstr "Couldn't write your notes"
 
+msgid "1 person"
+msgstr "1 person"
+
+msgid "Add name"
+msgstr "Add name"
+
+msgid "Add name for {name}"
+msgstr "Add name for {name}"
+
+msgid "Change"
+msgstr "Change"
+
+msgid "Change {name}"
+msgstr "Change {name}"
+
+msgid "Invited"
+msgstr "Invited"
+
+msgid "Names come from the calendar invite and from what people said. Nothing changes until you press the button."
+msgstr "Names come from the calendar invite and from what people said. Nothing changes until you press the button."
+
+msgid "Not on the invite"
+msgstr "Not on the invite"
+
+msgid "Not sure who this is"
+msgstr "Not sure who this is"
+
+msgid "Pause {name}"
+msgstr "Pause {name}"
+
+msgid "Play {name}"
+msgstr "Play {name}"
+
+msgid "Use all {count} names"
+msgstr "Use all {count} names"
+
+msgid "Use both names"
+msgstr "Use both names"
+
+msgid "Use this name"
+msgstr "Use this name"
+
 msgid "Who spoke when"
 msgstr "Who spoke when"
+
+msgid "Your microphone"
+msgstr "Your microphone"
+
+msgid "{count} people"
+msgstr "{count} people"
 
 msgid "You're out of hours"
 msgstr "You're out of hours"
@@ -1949,9 +1955,6 @@ msgstr "Your free hours are used up"
 
 msgid "Your free trial was used. Choose a plan to keep getting transcripts and notes."
 msgstr "Your free trial was used. Choose a plan to keep getting transcripts and notes."
-
-msgid "Your microphone"
-msgstr "Your microphone"
 
 msgid "Your notes are ready"
 msgstr "Your notes are ready"
@@ -2372,9 +2375,6 @@ msgstr "{amount} left"
 
 msgid "{count} of {total} collected"
 msgstr "{count} of {total} collected"
-
-msgid "{count} people"
-msgstr "{count} people"
 
 msgid "{entryCount} selected"
 msgstr "{entryCount} selected"
