@@ -295,20 +295,22 @@ jobs:
         run: |
           ex=$([ "${{ github.job }}" = crates-checks ] && python3 -I "$GITHUB_WORKSPACE/.github/scripts/portable_crates.py" exclude || true)
           cargo test --config "$GITHUB_WORKSPACE/.github/ci-rust.toml" --locked --workspace $ex
-      - name: Clippy
-        if: ${{ !cancelled() }}
-        run: |
-          ex=$([ "${{ github.job }}" = crates-checks ] && python3 -I "$GITHUB_WORKSPACE/.github/scripts/portable_crates.py" exclude || true)
-          cargo clippy --config "$GITHUB_WORKSPACE/.github/ci-rust.toml" --locked --workspace $ex --all-targets --no-deps -- -D warnings
-      # mac-native runs these when the app's job is skipped. test_bundle includes a Darwin-only native binary check.
-      - name: Swift tests
-        if: ${{ !cancelled() && github.job == 'app-checks' }}
-        working-directory: ${{ github.workspace }}
-        run: swift test --package-path tools/meeting-capture
-      - name: Bundle tests
-        if: ${{ !cancelled() && github.job == 'app-checks' }}
-        working-directory: ${{ github.workspace }}/apps/desktop-gpui/packaging
-        run: python3 -m unittest test_bundle
+      # The Swift tests need no Rust build, so they needn't wait for Clippy.
+      - parallel:
+          - name: Clippy
+            if: ${{ !cancelled() }}
+            run: |
+              ex=$([ "${{ github.job }}" = crates-checks ] && python3 -I "$GITHUB_WORKSPACE/.github/scripts/portable_crates.py" exclude || true)
+              cargo clippy --config "$GITHUB_WORKSPACE/.github/ci-rust.toml" --locked --workspace $ex --all-targets --no-deps -- -D warnings
+          # mac-native runs these when the app's job is skipped. test_bundle includes a Darwin-only native binary check.
+          - name: Swift tests
+            if: ${{ !cancelled() && github.job == 'app-checks' }}
+            working-directory: ${{ github.workspace }}
+            run: swift test --package-path tools/meeting-capture
+          - name: Bundle tests
+            if: ${{ !cancelled() && github.job == 'app-checks' }}
+            working-directory: ${{ github.workspace }}/apps/desktop-gpui/packaging
+            run: python3 -m unittest test_bundle
       # Our own crates change every commit; keeping their build output only bloats the cache.
       # A failed cleanup or an oversized target only skips the save. It never fails the check. A failed test still
       # saves: the dependencies it compiled are as good as after a pass.

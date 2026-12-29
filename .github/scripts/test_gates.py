@@ -370,7 +370,7 @@ class MacJobTests(unittest.TestCase):
         steps = self.job("crates-checks").split("steps: &rust-steps\n", 1)[1]
         self.assertIn("steps: *rust-steps", self.job("app-checks"))
         found = {}
-        for step in re.split(r"(?m)^      - ", steps):
+        for step in re.split(r"(?m)^ +- ", steps):
             for command in ("cargo test ", "cargo clippy ", "swift test ", "unittest test_bundle"):
                 if command in step:
                     found[command] = step
