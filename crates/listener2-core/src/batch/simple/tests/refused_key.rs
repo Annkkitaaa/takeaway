@@ -1,9 +1,14 @@
+//! The servers here take the whole upload before they refuse it: closing with some of it unread makes
+//! Windows drop the connection, and the answer with it.
+
+use axum::body::Bytes;
+
 use super::*;
 
 #[tokio::test]
 async fn another_services_refused_key_is_its_own_kind() {
     for status in [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN] {
-        let app = Router::new().fallback(move || async move { status });
+        let app = Router::new().fallback(move |_: Bytes| async move { status });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -28,7 +33,7 @@ async fn another_services_refused_key_is_its_own_kind() {
 
 #[tokio::test]
 async fn takeaways_own_403_still_means_signed_out() {
-    let app = Router::new().fallback(|| async { StatusCode::FORBIDDEN });
+    let app = Router::new().fallback(|_: Bytes| async { StatusCode::FORBIDDEN });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
