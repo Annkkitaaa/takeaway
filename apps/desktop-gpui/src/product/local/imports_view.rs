@@ -30,7 +30,7 @@ pub(super) struct Row {
 }
 
 pub struct ImportsView {
-    runtime: RuntimeHandle,
+    pub(super) runtime: RuntimeHandle,
     detection: Detection,
     history: Vec<ImportRun>,
     rows: HashMap<&'static str, Row>,
