@@ -375,11 +375,10 @@ jobs:
       LOCKFILE: apps/desktop-gpui/Cargo.lock
     steps: *rust-steps
 
-  # After a staging push saved its caches, keep only the newest per job, so lockfile changes can't
-  # pile caches up and push the deploy caches out of the 10 GB pool. The only job with `actions: write`; it
+  # On a staging push keep only the newest cache of each kind, so old ones can't fill the 10 GB pool and stop the
+  # Mac jobs from saving. It runs at once, before they save, and also when they are skipped. The only job with `actions: write`; it
   # never runs for a pull request, and a failure here never fails the run (that would block the staging deploy).
   prune-ci-caches:
-    needs: [crates-checks, app-checks]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/staging' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
