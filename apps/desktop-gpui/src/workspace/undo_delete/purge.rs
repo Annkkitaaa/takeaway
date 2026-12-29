@@ -32,3 +32,22 @@ pub(super) async fn purge(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {
         .await;
     Ok(())
 }
+
+/// Waits for the purges, then asks for a search index merge.
+pub(super) fn settle(finalized: Vec<Result<Reply<()>>>, runtime: &RuntimeHandle, cx: &mut App) {
+    let recording = crate::meeting::recording_probe(cx);
+    let runtime = runtime.clone();
+    cx.spawn(async move |_| {
+        for reply in finalized {
+            // A leftover folder is only logged.
+            if let Err(error) = async { reply?.receive().await }.await {
+                tracing::warn!(%error, "deleted note folder was not removed");
+            }
+        }
+        // Asked after the rows are gone.
+        if let Ok(reply) = runtime.compact_search(recording) {
+            let _ = reply.receive().await;
+        }
+    })
+    .detach();
+}

@@ -1,7 +1,7 @@
-"""Keep the newest CI dependency cache for each job and check; delete the older ones.
+"""Keep the newest CI dependency cache for each job; delete the older ones.
 
-Only keys that start with `ci-deps-v2-` and name one of the four job/check pairs are ever touched, so the
-deploy caches (`staging-rust-v2-`, `production-rust-`) can never match. Only caches saved on staging count.
+Only keys that start with `ci-deps-v2-` and name one of the two jobs are ever touched, so the
+deploy caches (`staging-rust-v3-`, `production-rust-`) can never match. Only caches saved on staging count.
 """
 
 import json
@@ -9,7 +9,7 @@ import os
 import re
 import subprocess
 
-GROUP = re.compile(r"^(ci-deps-v2-(?:crates-checks|app-checks)-(?:test|clippy))-xcode-")
+GROUP = re.compile(r"^(ci-deps-v2-(?:crates-checks|app-checks))-xcode-")
 REF = "refs/heads/staging"
 
 

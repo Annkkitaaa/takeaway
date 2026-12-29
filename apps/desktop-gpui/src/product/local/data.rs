@@ -38,6 +38,14 @@ pub async fn complete_onboarding(runtime: &RuntimeHandle) -> Result<SessionId> {
                 "INSERT INTO session_documents (id,session_id,body) VALUES (?,?,?)",
                 vec![json!(id), json!(id), json!(takeaway_tiptap::md_to_tiptap_json(WELCOME).map_err(failure)?.to_string())],
             ));
+            // Setup finished for the first time with no notes of one's own: this person gets
+            // the getting started card. Nobody who already has Takeaway does, also when they
+            // deleted every note and run setup again.
+            statements.push(TransactionStatement {
+                sql: "INSERT OR IGNORE INTO app_settings (id,value_json) SELECT ?, '{}' WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE id <> ?) AND NOT EXISTS (SELECT 1 FROM app_settings WHERE id = ? AND value_json = 'false')".into(),
+                params: vec![json!(super::getting_started::KEY), json!(id), json!(crate::product::onboarding::NEEDED_KEY)],
+                expected_rows_affected: None,
+            });
         }
         statements.push(setting(crate::product::onboarding::NEEDED_KEY, Value::Bool(false)));
         services.executor.execute_transaction(statements).await.map_err(failure)?;

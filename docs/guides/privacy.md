@@ -20,7 +20,7 @@ On-device speech models you download sit in a second folder.
 ~/Library/Caches/qwen3-speech-models
 ```
 
-Provider keys you add and your sign-in are kept in the keychain of your Mac.
+Provider keys, your sign-in and the Slack and Zapier links you connect sit in your Mac's keychain.
 
 You choose how long recordings stay. Open **Settings**, then **Meetings**, and set **Audio file retention**. The choices are **Don't save**, **1 day**, **3 days**, **1 week**, **1 month** and **Forever**.
 
@@ -45,9 +45,13 @@ That depends on how you transcribe and summarise. See [Models and keys](models.m
 
 **The AI model keeps nothing.** Your notes are written by an AI model we run through trusted cloud providers. Every request asks for zero data retention, so your words are never stored by the provider or used to train any AI.
 
+**Slack and Zapier.** You can send a meeting's notes to Slack or Zapier. When you press Send, the meeting's title, with the clean notes and next steps you leave ticked, goes straight from your Mac to the link you connected. It doesn't pass through our servers. The transcript and recording are never sent this way. Slack or Zapier sees your internet address, and keeps what you send under its own terms.
+
+**Follow-up email.** An email follow-up opens a draft in your email app with the meeting's title, clean notes, next steps and the guests' email addresses. If the notes are too long for the draft, Takeaway copies them so you can paste them in. Takeaway never sends the email. You do.
+
 A lock hides a meeting from Takeaway's chat, search, CLI, MCP server and the assistants you connect. It doesn't encrypt the meeting. The meeting stays in Takeaway's folder on this Mac, where other programs that can read your files can open it.
 
-Takeaway's own chat can't see a locked note, not even its title or folder, until you open it with **View note** or unlock it.
+Takeaway's own chat can't see a locked note until you open it with **View note** or unlock it.
 
 Takeaway needs a free account, even with an on-device model or your own key.
 
@@ -61,7 +65,7 @@ Neither one includes your meetings. We never get recordings, transcripts, notes,
 
 It uses a random number made when Takeaway is installed. That number isn't tied to your Mac's hardware or your account. Takeaway makes a new one when you sign out.
 
-**Error reports** say which step failed, an error number, or the place in Takeaway's code where it crashed. We never send the error's text. They carry the same version details and random number, and can name the AI provider involved, but never your plan. If Takeaway quits unexpectedly, it asks before sending a report.
+**Error reports** say which step failed, an error number, or the place in Takeaway's code where it crashed. We never send the error's text. They carry the same version details and random number, and can name the AI provider involved, but never your plan. If Takeaway crashes, it sends a report when error reports are on. When they're off, it asks you the next time you open it.
 
 PostHog stores both for us in the European Union. It sees your internet address when Takeaway connects. We've told it not to keep the address or look up your location. Events are kept for one year. What you already shared isn't linked to your account, so deleting your account doesn't remove it. It goes after one year.
 

@@ -65,6 +65,7 @@ While you record, Takeaway transcribes in short pieces, with who said what. When
 - [Models and keys](models.md)
 - [Account and plans](account.md)
 - [Finding and organising notes](organise.md)
+- [Sharing your notes](share.md)
 - [Using Takeaway with your AI](agents.md)
 - [Your data and privacy](privacy.md)
 - [Troubleshooting](troubleshooting.md)

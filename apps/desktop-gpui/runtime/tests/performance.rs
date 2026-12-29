@@ -254,3 +254,104 @@ async fn isolated_runtime_distribution() {
         })
     );
 }
+
+#[tokio::test]
+#[ignore = "timing; run on a quiet Mac with --nocapture"]
+async fn meeting_list_with_a_ticked_and_an_unticked_calendar() {
+    const CREATE: &str = "CREATE INDEX idx_events_calendar_tracking ON events(calendar_id, tracking_id_event) WHERE deleted_at IS NULL AND tracking_id_event <> ''";
+    const INSERT: &str = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<{to}) INSERT INTO events(id,tracking_id_event,calendar_id,started_at) SELECT '{id}'||i,'t{id}'||i,'c1','2026-03-01T10:00:00Z' FROM n";
+    let add = |id: &str, to: usize| INSERT.replace("{to}", &to.to_string()).replace("{id}", id);
+    for (notes, extra) in [(100, 900), (300, 2000), (500, 5000)] {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("timing.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        run(&runtime, add("x", extra)).await;
+        run(&runtime, add("n", notes)).await;
+        run(&runtime, format!("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<{notes}) INSERT INTO sessions(id,title,event_id,event_json,created_at) SELECT 's'||i,'Note '||i,'n'||i,json_object('calendar_id','c1','tracking_id','tn'||i),'2026-01-01T00:00:00Z' FROM n")).await;
+        let version = run(&runtime, "SELECT sqlite_version() AS v".into()).await;
+        let ticked_with = median_ms(&runtime, notes).await;
+        run(&runtime, "DROP INDEX idx_events_calendar_tracking".into()).await;
+        let ticked_without = median_ms(&runtime, notes).await;
+        run(
+            &runtime,
+            "UPDATE events SET deleted_at='2026-12-28T00:00:00Z'".into(),
+        )
+        .await;
+        let unticked_without = median_ms(&runtime, notes).await;
+        run(&runtime, CREATE.into()).await;
+        let unticked_with = median_ms(&runtime, notes).await;
+        println!(
+            "TIMING sqlite {} notes {notes} events {}: ticked {ticked_without:.1} -> {ticked_with:.1} ms, unticked {unticked_without:.1} -> {unticked_with:.1} ms",
+            version[0]["v"],
+            notes + extra
+        );
+        let mut adds = [Vec::new(), Vec::new()];
+        for round in 0..5 {
+            for (indexed, times) in adds.iter_mut().enumerate() {
+                run(
+                    &runtime,
+                    "DROP INDEX IF EXISTS idx_events_calendar_tracking".into(),
+                )
+                .await;
+                if indexed == 1 {
+                    run(&runtime, CREATE.into()).await;
+                }
+                let started = Instant::now();
+                run(&runtime, add(&format!("a{round}-{indexed}-"), 5000)).await;
+                times.push(started.elapsed().as_secs_f64() * 1000.0);
+                run(&runtime, "DELETE FROM events WHERE id LIKE 'a%'".into()).await;
+            }
+        }
+        adds.iter_mut()
+            .for_each(|times| times.sort_by(f64::total_cmp));
+        println!(
+            "TIMING adding 5000 events: {:.1} ms without, {:.1} ms with",
+            adds[0][2], adds[1][2]
+        );
+        runtime.shutdown().await.unwrap();
+    }
+}
+
+/// Middle of five full reloads of the meeting list, the way the shell asks for it.
+async fn median_ms(runtime: &RuntimeHandle, expected: usize) -> f64 {
+    let mut times = Vec::new();
+    for _ in 0..5 {
+        let started = Instant::now();
+        let page = runtime
+            .library(
+                LibraryQuery {
+                    offset: 0,
+                    limit: u32::MAX,
+                    search: "".into(),
+                    oldest: false,
+                },
+                CancellationToken::new(),
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        times.push(started.elapsed().as_secs_f64() * 1000.0);
+        assert_eq!(page.items.len(), expected);
+    }
+    times.sort_by(f64::total_cmp);
+    times[2]
+}
+
+async fn run(runtime: &RuntimeHandle, sql: String) -> Vec<Value> {
+    runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute(sql, vec![])
+                .await
+                .map_err(|e| ServiceError::Failed(e.to_string().into()))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap()
+}

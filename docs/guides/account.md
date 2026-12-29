@@ -36,9 +36,9 @@ Takeaway reminds you when 7 days and 3 days are left, and again when the trial e
 ## Plans
 
 - **Light** is $8 a month for 15 hours of meetings.
-- **Medium** is $14 a month for 35 hours.
+- **Medium** is $14 a month for 75 hours.
 - **Heavy** is $24 a month for 150 hours.
-- **Teams** is $18 a seat a month, at least 3 seats. Each person gets 35 hours a month. Hours aren't shared between people.
+- **Teams** is $14 a seat a month, at least 3 seats. Each person gets 75 hours a month. Hours aren't shared between people.
 
 Prices are monthly, in US dollars, plus tax where it applies.
 

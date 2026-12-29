@@ -145,6 +145,7 @@ impl EditorPane {
             return;
         }
 
+        (raw_key != "escape").then(|| self.close_stale_menus(cx));
         if let Some(menu) = &mut self.mention {
             match raw_key {
                 "up" | "down" => {
@@ -182,8 +183,7 @@ impl EditorPane {
                     return;
                 }
                 "escape" => {
-                    self.slash_dismissed = Some(menu.start);
-                    self.slash = None;
+                    self.slash_dismissed = self.slash.take().map(|menu| menu.start);
                     cx.notify();
                     cx.stop_propagation();
                     return;
