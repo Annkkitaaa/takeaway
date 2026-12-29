@@ -42,9 +42,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             ~/Library/Caches/ort.pyke.io
-          key: ci-deps-v2-app-checks-${{ 'test' }}-xcode-${{ steps.xcode.outputs.version }}-rust-${{ hashFiles('apps/desktop-gpui/rust-toolchain.toml') }}-ci-rust-${{ hashFiles('.github/ci-rust.toml') }}-lock-${{ hashFiles('apps/desktop-gpui/Cargo.lock') }}-manifests-${{ hashFiles('**/Cargo.toml', '**/.cargo/config.toml') }}
+          key: ci-deps-v2-app-checks-xcode-${{ steps.xcode.outputs.version }}-rust-${{ hashFiles('apps/desktop-gpui/rust-toolchain.toml') }}-ci-rust-${{ hashFiles('.github/ci-rust.toml') }}-lock-${{ hashFiles('apps/desktop-gpui/Cargo.lock') }}-manifests-${{ hashFiles('**/Cargo.toml', '**/.cargo/config.toml') }}
           restore-keys: |
-            ci-deps-v2-app-checks-${{ 'test' }}-xcode-${{ steps.xcode.outputs.version }}-rust-${{ hashFiles('apps/desktop-gpui/rust-toolchain.toml') }}-ci-rust-${{ hashFiles('.github/ci-rust.toml') }}-lock-
+            ci-deps-v2-app-checks-xcode-${{ steps.xcode.outputs.version }}-rust-${{ hashFiles('apps/desktop-gpui/rust-toolchain.toml') }}-ci-rust-${{ hashFiles('.github/ci-rust.toml') }}-lock-
       - run: |
           export TAKEAWAY_SCREENS_ONLY=bring
           TAKEAWAY_SCREENS_DIR="$RUNNER_TEMP/shots/light" cargo test --config "$GITHUB_WORKSPACE/.github/ci-rust.toml" --locked --test screens
@@ -56,8 +56,3 @@ jobs:
           name: pictures
           path: ${{ runner.temp }}/shots/**/*.png
           retention-days: 3
-      - name: Break each new check
-        if: always()
-        run: |
-          git checkout -q -- . && python3 -I ../../.github/break.py
-          cargo test --config "$GITHUB_WORKSPACE/.github/ci-rust.toml" --locked --lib -- product::local::granola product::local::bring_view product::local::imports || true

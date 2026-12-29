@@ -259,6 +259,9 @@ pub(super) fn render(
         conflicts: 0,
         errors,
     };
+    if view.cancel.is_none() {
+        view.cancel = Some(CancellationToken::new());
+    }
     let latest = Some(("Product sync".to_owned(), "14 October".to_owned()));
     match imports::PICTURE.load(std::sync::atomic::Ordering::SeqCst) {
         1 => view.stage = Stage::Choose,

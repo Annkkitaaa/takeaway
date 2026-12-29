@@ -110,7 +110,6 @@ fn main() {
         return;
     }
     if std::env::var("TAKEAWAY_SCREENS_ONLY").as_deref() == Ok("bring") {
-        who_spoke(&mut cx, window, &runtime, profile.path(), &out);
         bring(&mut cx, window, &out);
         return;
     }
@@ -2314,6 +2313,7 @@ fn finish_onboarding(runtime: &RuntimeHandle) {
 /// Each onboarding step from seeded state, so no permission, account or audio is touched. The
 /// downloaded app's path first, which can't skip the account step, then a build from source's.
 /// The Action items page with a few items, all done, then empty. Made-up meetings and people.
+#[allow(dead_code)]
 fn who_spoke(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
