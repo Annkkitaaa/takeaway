@@ -726,8 +726,18 @@ mod tests {
         note.update(cx, |note, _| {
             note.share_when_open(Some(SessionId("gone".into())))
         });
-        show("gone", cx);
-        assert!(note.read_with(cx, |note, _| note.share_on_open.is_none()));
+        note.update(cx, |note, cx| note.open(SessionId("gone".into()), cx));
+        let mut forgotten = false;
+        for _ in 0..2_000 {
+            cx.run_until_parked();
+            forgotten = note.read_with(cx, |note, _| note.share_on_open.is_none());
+            if forgotten {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(forgotten);
+        assert!(!menu(cx));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
