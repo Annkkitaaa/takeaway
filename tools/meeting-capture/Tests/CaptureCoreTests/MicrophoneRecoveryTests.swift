@@ -128,6 +128,8 @@ final class MicrophoneRecoveryTests: XCTestCase {
     let microphone = VoiceMicrophone(processing: processing, backend: fake.backend)
     microphone.settleTime = .milliseconds(50)
     microphone.stallSeconds = 0.5
+    // The feed below can miss the quiet window on a busy Mac, which would count as a failed start.
+    fake.tickOnStart = true
     let feed = Task { @MainActor in
       while !Task.isCancelled {
         fake.tick()
