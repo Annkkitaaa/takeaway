@@ -459,14 +459,21 @@ impl TranscriptView {
                             &colors,
                         ))
                         .child(div().flex_1())
+                        // Together, so a narrow window moves both or neither.
                         .child(
-                            button("who-spoke-not-now", colors, t("Not now", cx), None, false)
-                                .on_click(cx.listener(|this, _, _, cx| this.dismiss_who_spoke(cx))),
-                        )
-                        .child(
-                            button("who-spoke-use-names", colors, use_names, None, true)
-                                .when(self.who_spoke_saving, |button| button.opacity(0.5))
-                                .on_click(cx.listener(|this, _, _, cx| this.use_suggested_names(cx))),
+                            div()
+                                .flex()
+                                .flex_shrink_0()
+                                .gap(px(6.))
+                                .child(
+                                    button("who-spoke-not-now", colors, t("Not now", cx), None, false)
+                                        .on_click(cx.listener(|this, _, _, cx| this.dismiss_who_spoke(cx))),
+                                )
+                                .child(
+                                    button("who-spoke-use-names", colors, use_names, None, true)
+                                        .when(self.who_spoke_saving, |button| button.opacity(0.5))
+                                        .on_click(cx.listener(|this, _, _, cx| this.use_suggested_names(cx))),
+                                ),
                         ),
                 )
                 .children(rows)
