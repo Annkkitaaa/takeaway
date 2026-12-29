@@ -14,8 +14,6 @@ use crate::batch::TARGET_SAMPLE_RATE;
 use super::super::{BatchParams, BatchRunOutput};
 use super::*;
 
-mod refused_key;
-
 #[derive(Clone, Default)]
 struct HangingHttpAdapter;
 

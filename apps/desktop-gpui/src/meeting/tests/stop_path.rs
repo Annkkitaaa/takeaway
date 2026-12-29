@@ -3,7 +3,6 @@
 use std::{collections::HashSet, path::PathBuf, sync::Mutex, time::Duration};
 
 use super::*;
-mod refused_key;
 use crate::meeting::capture::{CAPTURE_TEST_LOCK, CaptureService, Phase};
 
 mod note_marks;

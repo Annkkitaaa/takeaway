@@ -11,8 +11,6 @@ pub enum TranscriptionErrorKind {
     /// past it, never sending the same again.
     RerunLimit,
     SignedOut,
-    /// The person's own service refused their key: waits like a sign-out, yet counts as a try.
-    KeyRefused,
     OutOfHours,
     Paused,
     RejectedFormat,
