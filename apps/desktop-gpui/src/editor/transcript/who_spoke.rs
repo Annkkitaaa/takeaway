@@ -58,6 +58,10 @@ impl Person {
     }
 }
 
+/// The name and action columns, shared by the rows and the time line under them.
+const NAME_WIDTH: f32 = 190.;
+const ACTION_WIDTH: f32 = 58.;
+
 fn is_dark(colors: &Theme) -> bool {
     colors.card.l < 0.5
 }
@@ -219,25 +223,18 @@ fn card_visible(live: bool, editing: bool, read_only: bool, dismissed: bool, nam
 
 fn avatar(letters: String, color: Hsla, on_color: Hsla) -> impl IntoElement {
     div()
-        .size(px(52.))
+        .size(px(24.))
         .flex_shrink_0()
         .rounded(radius::ROUND)
-        .border_2()
-        .border_color(color)
-        .p(px(2.))
-        .child(
-            div()
-                .size_full()
-                .rounded(radius::ROUND)
-                .bg(color)
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(15.))
-                .font_weight(MEDIUM)
-                .text_color(on_color)
-                .child(letters),
-        )
+        .bg(color)
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(10.))
+        .line_height(px(12.))
+        .font_weight(MEDIUM)
+        .text_color(on_color)
+        .child(letters)
 }
 
 /// The whole meeting from left to right, raised where this voice speaks.
@@ -252,11 +249,12 @@ fn wave(
         |_, _, _| (),
         move |bounds, (), window, _| {
             let width = f32::from(bounds.size.width);
-            let middle = bounds.origin.y + bounds.size.height / 2.;
+            let left = f32::from(bounds.origin.x).round();
+            let middle = f32::from(bounds.origin.y).round() + 9.;
             let mut paint = |x: f32, width: f32, height: f32, color: Hsla| {
-                window.paint_quad(radius::pill_fill(
+                window.paint_quad(gpui::fill(
                     Bounds::new(
-                        point(bounds.origin.x + px(x), middle - px(height / 2.)),
+                        point(px(left + x), px(middle - height / 2.)),
                         size(px(width), px(height)),
                     ),
                     color,
@@ -265,19 +263,19 @@ fn wave(
             for bar in bars(&turns, total_ms, width) {
                 paint(
                     bar.x,
-                    2.5,
+                    2.,
                     bar.height,
                     if bar.on { color } else { colors.border },
                 );
             }
             if let Some(ms) = at {
                 let share = (ms as f64 / total_ms.max(1) as f64).clamp(0., 1.) as f32;
-                paint(share * (width - 2.), 2., 36., colors.foreground);
+                paint(share * (width - 2.), 2., 20., colors.foreground);
             }
         },
     )
     .w_full()
-    .h(px(30.))
+    .h(px(18.))
 }
 
 impl TranscriptView {
@@ -412,10 +410,6 @@ impl TranscriptView {
         let width = f32::from(self.scroll.handle().bounds().size.width);
         let wide = width == 0. || width >= 640.;
         let people = &self.who_spoke.people;
-        let count = match people.len() {
-            1 => t("1 person", cx).to_owned(),
-            count => tf("{count} people", &[("count", &count.to_string())], cx),
-        };
         let names = self.suggested_names();
         let use_names = match names {
             1 => t("Use this name", cx).to_owned(),
@@ -425,13 +419,6 @@ impl TranscriptView {
                 &[("count", &count.to_string())],
                 cx,
             ),
-        };
-        let small = |text: String| {
-            div()
-                .text_size(px(13.))
-                .line_height(px(17.))
-                .text_color(colors.muted_foreground)
-                .child(text)
         };
         let rows: Vec<AnyElement> = people
             .iter()
@@ -443,35 +430,44 @@ impl TranscriptView {
                 .mb(px(24.))
                 // The scroll arrows float over the right edge.
                 .mr(px(36.))
-                .pt(px(18.))
-                .px(px(12.))
-                .pb(px(16.))
-                .rounded(px(10.))
+                .py(px(10.))
+                .px(px(6.))
+                .rounded(radius::LG)
                 .border_1()
                 .border_color(colors.border)
                 .bg(colors.card)
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
-                        .justify_between()
-                        .px(px(12.))
-                        .pb(px(10.))
+                        .gap(px(6.))
+                        .px(px(8.))
+                        .pb(px(8.))
                         .child(
                             div()
                                 .font_family(serif_font(cx))
                                 .font_weight(SERIF_WEIGHT)
-                                .text_size(px(23.))
-                                .line_height(px(28.))
+                                .text_size(px(18.))
+                                .line_height(px(24.))
+                                .whitespace_nowrap()
                                 .child(t("Who spoke when", cx)),
                         )
-                        .child(div().flex().items_center().gap(px(10.)).child(small(count)).child(
-                            crate::product::controls::info(
-                                "who-spoke-info",
-                                t("Names come from the calendar invite and from what people said. Nothing changes until you press the button.", cx).into(),
-                                &colors,
-                            ),
-                        )),
+                        .child(crate::product::controls::info(
+                            "who-spoke-info",
+                            t("Names come from the calendar invite and from what people said. Nothing changes until you press the button.", cx).into(),
+                            &colors,
+                        ))
+                        .child(div().flex_1())
+                        .child(
+                            button("who-spoke-not-now", colors, t("Not now", cx), None, false)
+                                .on_click(cx.listener(|this, _, _, cx| this.dismiss_who_spoke(cx))),
+                        )
+                        .child(
+                            button("who-spoke-use-names", colors, use_names, None, true)
+                                .when(self.who_spoke_saving, |button| button.opacity(0.5))
+                                .on_click(cx.listener(|this, _, _, cx| this.use_suggested_names(cx))),
+                        ),
                 )
                 .children(rows)
                 .when(wide, |card| {
@@ -479,43 +475,26 @@ impl TranscriptView {
                     card.child(
                         div()
                             .flex()
-                            .gap(px(12.))
-                            .px(px(12.))
-                            .pt(px(4.))
-                            .child(div().w(px(52.)).flex_shrink_0())
-                            .child(div().w(px(142.)).flex_shrink_0())
-                            .when(audio, |row| row.child(div().w(px(30.)).flex_shrink_0()))
+                            .gap(px(10.))
+                            .px(px(8.))
+                            .pt(px(3.))
+                            .child(div().w(px(24.)).flex_shrink_0())
+                            .child(div().w(px(NAME_WIDTH)).flex_shrink_0())
+                            .when(audio, |row| row.child(div().w(px(24.)).flex_shrink_0()))
                             .child(
                                 div()
                                     .flex_1()
                                     .flex()
                                     .justify_between()
-                                    .text_size(px(11.5))
-                                    .line_height(px(15.))
+                                    .text_size(px(11.))
+                                    .line_height(px(14.))
                                     .text_color(colors.muted_foreground)
                                     .children(time_marks(self.who_spoke.total_ms)),
                             )
-                            .child(div().w(px(50.)).flex_shrink_0())
-                            .child(div().w(px(72.)).flex_shrink_0()),
+                            .child(div().w(px(48.)).flex_shrink_0())
+                            .child(div().w(px(ACTION_WIDTH)).flex_shrink_0()),
                     )
                 })
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(8.))
-                        .px(px(12.))
-                        .pt(px(18.))
-                        .child(
-                            button("who-spoke-use-names", colors, use_names, None, true)
-                                .when(self.who_spoke_saving, |button| button.opacity(0.5))
-                                .on_click(cx.listener(|this, _, _, cx| this.use_suggested_names(cx))),
-                        )
-                        .child(
-                            button("who-spoke-not-now", colors, t("Not now", cx), None, false)
-                                .on_click(cx.listener(|this, _, _, cx| this.dismiss_who_spoke(cx))),
-                        ),
-                )
                 .into_any_element(),
         )
     }
@@ -542,11 +521,10 @@ impl TranscriptView {
                 &[("name", name)],
                 cx,
             ))
-            .size(px(30.))
+            .size(px(24.))
             .flex_shrink_0()
-            .rounded(radius::ROUND)
-            .border_1()
-            .border_color(colors.input)
+            .rounded(radius::CONTROL)
+            .hover(move |style| style.bg(colors.accent))
             .flex()
             .items_center()
             .justify_center()
@@ -561,11 +539,11 @@ impl TranscriptView {
             .child(
                 svg()
                     .path(if playing {
-                        "meeting/PauseIcon.svg"
+                        "meeting/PauseSolidIcon.svg"
                     } else {
-                        "meeting/PlayIcon.svg"
+                        "meeting/PlaySolidIcon.svg"
                     })
-                    .size(px(14.))
+                    .size(px(12.))
                     .text_color(color),
             )
     }
@@ -599,15 +577,8 @@ impl TranscriptView {
                 .find(|(start_ms, _)| *start_ms <= ms)
                 .map(|(_, text)| format!("\u{201c}{text}\u{201d}"))
         });
-        let place = if voice.is_you {
-            t("Your microphone", cx)
-        } else if unsure {
-            t("Not sure who this is", cx)
-        } else if person.on_invite {
-            t("Invited", cx)
-        } else {
-            t("Not on the invite", cx)
-        };
+        // Only what stands out is said; an invited person needs no note.
+        let note = (suggested && !person.on_invite).then(|| t("Not on the invite", cx));
         let letters = if unsure {
             name.trim_start_matches("Speaker ").to_owned()
         } else {
@@ -629,8 +600,9 @@ impl TranscriptView {
             div()
                 .id(("who-spoke-name", index))
                 .a11y_button(tf(label, &[("name", &name)], cx))
-                .text_size(px(13.))
-                .line_height(px(17.))
+                .text_size(px(12.5))
+                .line_height(px(16.))
+                .whitespace_nowrap()
                 .text_color(colors.primary)
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -652,20 +624,20 @@ impl TranscriptView {
                 .children(sentence.map(|text| {
                     div()
                         .truncate()
-                        .pt(px(4.))
+                        .pt(px(3.))
                         .text_size(px(12.5))
-                        .line_height(px(17.))
+                        .line_height(px(16.))
                         .child(text)
                 })),
         );
         let row = div()
             .flex()
             .items_center()
-            .gap(px(12.))
+            .gap(px(10.))
             .child(avatar(letters, color, colors.card))
             .child(
                 div()
-                    .w(px(142.))
+                    .w(px(NAME_WIDTH))
                     .min_w_0()
                     .map(|column| {
                         if wide {
@@ -674,33 +646,38 @@ impl TranscriptView {
                             column.flex_1()
                         }
                     })
+                    .flex()
+                    .items_baseline()
+                    .gap(px(7.))
                     .child(
                         div()
+                            .min_w_0()
                             .truncate()
-                            .text_size(px(16.))
-                            .line_height(px(21.))
+                            .text_size(px(14.))
+                            .line_height(px(18.))
                             .font_weight(MEDIUM)
                             .child(name),
                     )
-                    .child(
+                    .children(note.map(|note| {
                         div()
-                            .truncate()
-                            .text_size(px(12.5))
-                            .line_height(px(17.))
+                            .flex_shrink_0()
+                            .text_size(px(12.))
+                            .line_height(px(16.))
                             .text_color(colors.muted_foreground)
-                            .child(place),
-                    ),
+                            .child(note)
+                    })),
             )
             .children(play)
             .when(wide, |row| row.children(speech.take()))
             .when(wide, |row| {
                 row.child(
                     div()
-                        .w(px(50.))
+                        .w(px(48.))
                         .flex_shrink_0()
                         .text_right()
-                        .text_size(px(13.))
-                        .line_height(px(17.))
+                        .text_size(px(12.5))
+                        .line_height(px(16.))
+                        .whitespace_nowrap()
                         .font_features(tabular_figures())
                         .text_color(colors.muted_foreground)
                         .child(minutes_label(voice.speaking_ms)),
@@ -708,16 +685,16 @@ impl TranscriptView {
             })
             .child(
                 div()
-                    .w(px(72.))
+                    .w(px(ACTION_WIDTH))
                     .flex_shrink_0()
                     .flex()
                     .justify_end()
                     .children(action),
             );
         div()
-            .py(px(9.))
-            .px(px(12.))
-            .rounded(px(8.))
+            .py(px(4.))
+            .px(px(8.))
+            .rounded(radius::CONTROL)
             .when(at.is_some(), |row| {
                 // In Night the card and the window share one colour.
                 row.bg(if is_dark(&colors) {
@@ -728,7 +705,7 @@ impl TranscriptView {
             })
             .child(row)
             // A narrow window has no room beside the name, so the wave takes its own line.
-            .children(speech.map(|speech| speech.pt(px(6.))))
+            .children(speech.map(|speech| speech.pt(px(4.))))
             .into_any_element()
     }
 }
