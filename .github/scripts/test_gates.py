@@ -205,7 +205,7 @@ class IdenticalTreeTests(unittest.TestCase):
 
     def test_main_runs_in_full_when_the_proof_fails_or_protected_paths_changed(self):
         self.prove_staging()
-        self.jobs[5] = require_ci.MAC - {"mac-native"}
+        self.jobs[5] = require_ci.MAC - {"app-checks"}
         self.assertFalse(self.same())
         self.refused()  # the deploy gate reads the proof again, whatever main's run showed
         self.jobs[5] = set(require_ci.MAC)
@@ -312,6 +312,16 @@ class PullRequestProofTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 require_ci.require_ci("staging", self.MERGE)
 
+    def test_a_dependency_change_rides_on_its_pull_request(self):
+        for path in ("Cargo.lock", "crates/audio/Cargo.toml", "apps/desktop-gpui/Cargo.lock"):
+            with self.subTest(path=path):
+                self.compared["files"] = [{"filename": path}]
+                self.assertTrue(self.proven())
+
+    def test_a_pull_request_that_skipped_the_app_proves_nothing(self):
+        self.jobs[5] = {"mac-native", "crates-checks"}
+        self.assertFalse(self.proven())
+
     def test_any_doubt_runs_the_checks(self):
         good = dict(self.run_)
         for change in (dict(conclusion="cancelled"), dict(conclusion="failure"), dict(status="in_progress"),
@@ -328,8 +338,8 @@ class PullRequestProofTests(unittest.TestCase):
                 self.assertFalse(self.proven())
         self.jobs[5] = set(require_ci.MAC)
         kept = self.compared
-        for path in (".github/workflows/ci.yml", "tools/repo-guard/guard.test.ts", "Cargo.lock",
-                     "crates/audio/Cargo.toml", "apps/desktop-gpui/.cargo/config.toml", "rust-toolchain.toml"):
+        for path in (".github/workflows/ci.yml", "tools/repo-guard/guard.test.ts",
+                     "apps/desktop-gpui/.cargo/config.toml", "rust-toolchain.toml", "apps/desktop-gpui/rust-toolchain.toml"):
             for key in ("filename", "previous_filename"):
                 with self.subTest(changed=path, key=key):
                     self.compared = {**kept, "files": [{"filename": "a", key: path}]}
@@ -346,6 +356,40 @@ class PullRequestProofTests(unittest.TestCase):
         self.assertFalse(self.proven())
         del self.commits[self.MERGE]
         self.assertFalse(self.proven())
+
+
+class MacJobTests(unittest.TestCase):
+    """Two Mac jobs hold every check the five used to, and one failed step can't hide or excuse another."""
+
+    yml = (Path(__file__).parent.parent / "workflows" / "ci.yml").read_text()
+
+    def job(self, name):
+        return re.search(rf"(?ms)^  {name}:\n(.*?)(?=^  [a-z#])", self.yml).group(1)
+
+    def test_the_shared_steps_run_every_check(self):
+        steps = self.job("crates-checks").split("steps: &rust-steps\n", 1)[1]
+        self.assertIn("steps: *rust-steps", self.job("app-checks"))
+        found = {}
+        for step in re.split(r"(?m)^      - ", steps):
+            for command in ("cargo test ", "cargo clippy ", "swift test ", "unittest test_bundle"):
+                if command in step:
+                    found[command] = step
+        self.assertEqual(len(found), 4)
+        self.assertIn("--workspace $ex --all-targets --no-deps -- -D warnings", found["cargo clippy "])
+        self.assertNotIn("if:", found["cargo test "])
+        self.assertIn("if: ${{ !cancelled() }}", found["cargo clippy "])
+        for command in ("swift test ", "unittest test_bundle"):
+            self.assertIn("if: ${{ !cancelled() && github.job == 'app-checks' }}", found[command])
+        for command, step in found.items():
+            with self.subTest(command=command):
+                self.assertNotIn("continue-on-error", step)
+
+    def test_the_swift_tests_run_alone_exactly_when_the_app_job_is_skipped(self):
+        native = self.job("mac-native")
+        self.assertIn("needs.changes.outputs.skip-app == 'true'", native)
+        for command in ("swift test --package-path tools/meeting-capture", "python3 -m unittest test_bundle"):
+            self.assertIn(command, native)
+        self.assertNotIn("mac-native", require_ci.REQUIRED | require_ci.MAC)
 
 
 class DocsOnlyTests(unittest.TestCase):
@@ -526,24 +570,23 @@ class PruneTests(unittest.TestCase):
     def cache(self, key, day, ref="refs/heads/staging", id_=None):
         return {"id": id_ or hash((key, day)) % 10**6, "key": key, "created_at": f"2026-12-{day:02d}T00:00:00Z", "ref": ref}
 
-    def test_keeps_the_newest_per_job_and_check_and_never_matches_deploy_caches(self):
+    def test_keeps_the_newest_per_job_and_never_matches_deploy_caches(self):
         caches = [
-            self.cache("ci-deps-v2-app-checks-test-xcode-26.2-lock-a", 1),
-            self.cache("ci-deps-v2-app-checks-test-xcode-26.2-lock-b", 3),
-            self.cache("ci-deps-v2-app-checks-clippy-xcode-26.2-lock-a", 2),
-            self.cache("ci-deps-v2-crates-checks-test-xcode-26.2-lock-a", 1),
-            self.cache("ci-deps-v2-crates-checks-test-xcode-26.2-lock-b", 2),
+            self.cache("ci-deps-v2-app-checks-xcode-26.2-lock-a", 1),
+            self.cache("ci-deps-v2-app-checks-xcode-26.2-lock-b", 3),
+            self.cache("ci-deps-v2-crates-checks-xcode-26.2-lock-a", 1),
+            self.cache("ci-deps-v2-crates-checks-xcode-26.2-lock-b", 2),
             self.cache("staging-rust-v3-macOS-abc", 1),
             self.cache("production-rust-abc", 1),
             self.cache("ci-deps-v2-app-checks-lint-xcode-26.2-lock-a", 1),
-            self.cache("ci-deps-v2-app-checks-test-xcode-26.2-lock-c", 9, ref="refs/pull/7/merge"),
+            self.cache("ci-deps-v2-app-checks-xcode-26.2-lock-c", 9, ref="refs/pull/7/merge"),
         ]
         delete, keep = prune_ci_caches.stale(caches)
         self.assertEqual(sorted(c["key"] for c in delete), [
-            "ci-deps-v2-app-checks-test-xcode-26.2-lock-a",
-            "ci-deps-v2-crates-checks-test-xcode-26.2-lock-a",
+            "ci-deps-v2-app-checks-xcode-26.2-lock-a",
+            "ci-deps-v2-crates-checks-xcode-26.2-lock-a",
         ])
-        self.assertEqual(len(keep), 3)
+        self.assertEqual(len(keep), 2)
         self.assertFalse(any(c["key"].startswith(("staging-rust", "production-rust")) for c in delete))
 
     def test_reads_every_page_of_the_listing(self):
