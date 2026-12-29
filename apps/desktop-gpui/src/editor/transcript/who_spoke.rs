@@ -638,20 +638,42 @@ impl TranscriptView {
                 }))
                 .child(text)
         });
-        div()
+        let mut speech = Some(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(wave(
+                    voice.turns.clone(),
+                    self.who_spoke.total_ms,
+                    at,
+                    color,
+                    colors,
+                ))
+                .children(sentence.map(|text| {
+                    div()
+                        .truncate()
+                        .pt(px(4.))
+                        .text_size(px(12.5))
+                        .line_height(px(17.))
+                        .child(text)
+                })),
+        );
+        let row = div()
             .flex()
             .items_center()
             .gap(px(12.))
-            .py(px(9.))
-            .px(px(12.))
-            .rounded(px(8.))
-            .when(at.is_some(), |row| row.bg(colors.background))
             .child(avatar(letters, color, colors.card))
             .child(
                 div()
                     .w(px(142.))
-                    .min_w(px(72.))
-                    .when(wide, |column| column.flex_shrink_0())
+                    .min_w_0()
+                    .map(|column| {
+                        if wide {
+                            column.flex_shrink_0()
+                        } else {
+                            column.flex_1()
+                        }
+                    })
                     .child(
                         div()
                             .truncate()
@@ -670,26 +692,7 @@ impl TranscriptView {
                     ),
             )
             .children(play)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(wave(
-                        voice.turns.clone(),
-                        self.who_spoke.total_ms,
-                        at,
-                        color,
-                        colors,
-                    ))
-                    .children(sentence.map(|text| {
-                        div()
-                            .truncate()
-                            .pt(px(4.))
-                            .text_size(px(12.5))
-                            .line_height(px(17.))
-                            .child(text)
-                    })),
-            )
+            .when(wide, |row| row.children(speech.take()))
             .when(wide, |row| {
                 row.child(
                     div()
@@ -710,7 +713,15 @@ impl TranscriptView {
                     .flex()
                     .justify_end()
                     .children(action),
-            )
+            );
+        div()
+            .py(px(9.))
+            .px(px(12.))
+            .rounded(px(8.))
+            .when(at.is_some(), |row| row.bg(colors.background))
+            .child(row)
+            // A narrow window has no room beside the name, so the wave takes its own line.
+            .children(speech.map(|speech| speech.pt(px(6.))))
             .into_any_element()
     }
 }
