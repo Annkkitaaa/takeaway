@@ -168,11 +168,12 @@ fn bar_height(index: usize) -> f32 {
     hash = hash.wrapping_mul(0x85eb_ca77);
     hash ^= hash >> 13;
     let spread = hash & 0xffff;
-    8.0 + (spread as f32 / 65_535.0) * 20.0
+    // Whole points, so every edge lands on a pixel.
+    (5.0 + (spread as f32 / 65_535.0) * 11.0).round()
 }
 
 pub fn bars(turns: &[Turn], total_ms: i64, width: f32) -> Vec<Bar> {
-    if total_ms <= 0 || !width.is_finite() || width < 2.5 {
+    if total_ms <= 0 || !width.is_finite() || width < 2.0 {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -182,7 +183,7 @@ pub fn bars(turns: &[Turn], total_ms: i64, width: f32) -> Vec<Bar> {
     let mut index = 0usize;
     loop {
         let x = (index as f32) * 4.0;
-        if x + 2.5 > width {
+        if x + 2.0 > width {
             break;
         }
         let start = (x as f64 / width_f) * total_f;
@@ -203,7 +204,7 @@ pub fn bars(turns: &[Turn], total_ms: i64, width: f32) -> Vec<Bar> {
         out.push(Bar {
             x,
             // Off bars stay flat so gaps read differently from speech.
-            height: if on { bar_height(index) } else { 3.0 },
+            height: if on { bar_height(index) } else { 2.0 },
             on,
         });
         index += 1;
@@ -402,7 +403,7 @@ mod tests {
             ]
         );
         for bar in got.iter().filter(|bar| !bar.on) {
-            assert_eq!(bar.height, 3.0);
+            assert_eq!(bar.height, 2.0);
         }
     }
 
@@ -425,10 +426,10 @@ mod tests {
         for bar in &first {
             if bar.on {
                 saw_on = true;
-                assert!(bar.height >= 8.0);
-                assert!(bar.height <= 28.0);
+                assert!(bar.height >= 5.0);
+                assert!(bar.height <= 16.0);
             } else {
-                assert_eq!(bar.height, 3.0);
+                assert_eq!(bar.height, 2.0);
             }
         }
         assert!(saw_on);
