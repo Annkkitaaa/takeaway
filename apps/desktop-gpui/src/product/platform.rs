@@ -203,7 +203,8 @@ pub struct Allowance {
 mod ids;
 mod slack;
 mod switch;
-use ids::{pkce, trial_device};
+pub(crate) use ids::pkce;
+use ids::trial_device;
 
 /// When checkout opened and the plan and status then.
 type PendingCheckout = Option<(std::time::Instant, Option<(String, String)>)>;
@@ -1143,7 +1144,7 @@ pub struct SkippedInvite {
 
 const CALLBACK_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
-async fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String> {
+pub(crate) async fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String> {
     loop {
         let (mut stream, _) = listener
             .accept()
