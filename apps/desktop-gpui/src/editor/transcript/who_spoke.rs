@@ -440,8 +440,9 @@ impl TranscriptView {
             .collect();
         Some(
             div()
-                .w_full()
                 .mb(px(24.))
+                // The scroll arrows float over the right edge.
+                .mr(px(36.))
                 .pt(px(18.))
                 .px(px(12.))
                 .pb(px(16.))

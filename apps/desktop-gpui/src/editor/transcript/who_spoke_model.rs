@@ -162,11 +162,12 @@ pub fn initials(name: &str) -> String {
 }
 
 fn bar_height(index: usize) -> f32 {
-    // A fixed hash spreads the heights without randomness.
-    let hash = (index as u32)
-        .wrapping_mul(1_103_515_245)
-        .wrapping_add(12_345);
-    let spread = (hash >> 8) & 0xffff;
+    // Fixed per bar, so nothing moves between frames; mixed twice, or neighbours form a staircase.
+    let mut hash = (index as u32).wrapping_mul(0x9e37_79b1);
+    hash ^= hash >> 15;
+    hash = hash.wrapping_mul(0x85eb_ca77);
+    hash ^= hash >> 13;
+    let spread = hash & 0xffff;
     8.0 + (spread as f32 / 65_535.0) * 20.0
 }
 
@@ -431,6 +432,22 @@ mod tests {
             }
         }
         assert!(saw_on);
+    }
+
+    #[test]
+    fn neighbouring_bars_do_not_step_down_like_a_staircase() {
+        let heights: Vec<f32> = (0..120).map(bar_height).collect();
+        let longest_slope = heights
+            .windows(2)
+            .map(|pair| pair[1] < pair[0])
+            .fold((0, 0), |(longest, run), down| {
+                let run = if down { run + 1 } else { 0 };
+                (longest.max(run), run)
+            })
+            .0;
+        assert!(longest_slope <= 4, "{longest_slope} bars fall in a row");
+        let up = heights.windows(2).filter(|pair| pair[1] > pair[0]).count();
+        assert!((45..=75).contains(&up), "{up} of 119 bars rise");
     }
 
     #[test]
