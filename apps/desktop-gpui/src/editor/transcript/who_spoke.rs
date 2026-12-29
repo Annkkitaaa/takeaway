@@ -720,7 +720,7 @@ impl TranscriptView {
             .rounded(px(8.))
             .when(at.is_some(), |row| {
                 // In Night the card and the window share one colour.
-                row.bg(if is_dark(colors) {
+                row.bg(if is_dark(&colors) {
                     colors.muted
                 } else {
                     colors.background
