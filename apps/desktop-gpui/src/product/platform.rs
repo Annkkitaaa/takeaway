@@ -200,11 +200,10 @@ pub struct Allowance {
     pub trial: Option<TrialTier>,
 }
 
-mod ids;
+pub(crate) mod ids;
 mod slack;
 mod switch;
-pub(crate) use ids::pkce;
-use ids::trial_device;
+use ids::{pkce, trial_device};
 
 /// When checkout opened and the plan and status then.
 type PendingCheckout = Option<(std::time::Instant, Option<(String, String)>)>;

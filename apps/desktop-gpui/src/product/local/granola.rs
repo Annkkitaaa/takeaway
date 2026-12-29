@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tokio::{net::TcpListener, sync::watch};
 
 use super::imports::{self, ImportResult, TextFile};
-use crate::product::platform::{pkce, wait_for_code};
+use crate::product::platform::{ids::pkce, wait_for_code};
 use replies::{Line, Listing, Meeting};
 
 const SIGN_IN_WINDOW: Duration = Duration::from_secs(15 * 60);
@@ -349,9 +349,9 @@ impl Granola {
         let tokens = answer(client.post(addresses.auth("/oauth2/token")?).form(&[
             ("grant_type", "authorization_code"),
             ("code", code.as_str()),
-            ("redirect_uri", &redirect),
-            ("client_id", &registered.client_id),
-            ("code_verifier", &verifier),
+            ("redirect_uri", redirect.as_str()),
+            ("client_id", registered.client_id.as_str()),
+            ("code_verifier", verifier.as_str()),
             ("resource", addresses.tools.as_str()),
         ]))
         .await?;
@@ -377,7 +377,7 @@ impl Granola {
                 .form(&[
                     ("grant_type", "refresh_token"),
                     ("refresh_token", refresh.as_str()),
-                    ("client_id", &self.client_id),
+                    ("client_id", self.client_id.as_str()),
                     ("resource", self.addresses.tools.as_str()),
                 ]),
         )
@@ -399,7 +399,10 @@ impl Granola {
         let _ = self
             .client
             .post(url)
-            .form(&[("token", token.as_str()), ("client_id", &self.client_id)])
+            .form(&[
+                ("token", token.as_str()),
+                ("client_id", self.client_id.as_str()),
+            ])
             .timeout(Duration::from_secs(10))
             .send()
             .await;
