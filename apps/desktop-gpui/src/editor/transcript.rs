@@ -4,7 +4,10 @@
 //! re-transcription run through `meeting::upload`; the view also owns the Transcript tab's
 //! right-click menu, Space playback and segment selection (⌘⇧↑/↓).
 
+mod listen;
 mod speakers;
+mod who_spoke;
+mod who_spoke_model;
 mod writing;
 use writing::batching;
 
@@ -34,7 +37,6 @@ use crate::{
         MeetingServices,
         live::{LiveMeeting, LiveState, SessionMode},
         model::Transcript,
-        playback::{Command, State},
         speaker::{self, SelfIdentity},
         store::TranscriptStore,
         upload::{Job, Phase, Uploads},
@@ -59,6 +61,9 @@ pub struct TranscriptView {
     runtime: RuntimeHandle,
     session: SessionId,
     segments: Vec<RenderedTranscriptSegment>,
+    who_spoke: who_spoke::WhoSpoke,
+    who_spoke_saving: bool,
+    who_spoke_dismissed: bool,
     /// Each stored word's transcript, for edits and speaker assignment.
     word_transcripts: HashMap<String, Arc<str>>,
     /// Each stored word's raw snapshot from the watch query, for stale-split validation.
@@ -87,6 +92,8 @@ pub struct TranscriptView {
     hovered: Option<(usize, usize)>,
     /// Playback position in this session's audio, for the current-line highlight.
     playing_ms: Option<i64>,
+    /// False while the recording is paused at `playing_ms`.
+    playing: bool,
     /// A timestamp to reveal once segments and audio are loaded.
     pending_reveal: Option<i64>,
     /// Whether the current reveal has scrolled; transcript updates and late audio load must not
@@ -318,7 +325,8 @@ impl TranscriptView {
                     AND json_extract(t.metadata_json, '$.self_human_id') = h.id
                   )
                 )) AS humans,
-               NULL AS participant_human_ids
+               NULL AS participant_human_ids,
+               NULL AS who_spoke_dismissed_setting
              FROM transcripts t
              WHERE t.session_id = ? AND t.deleted_at IS NULL
              UNION ALL
@@ -338,10 +346,17 @@ impl TranscriptView {
                   )
                 )) AS humans,
                (SELECT json_group_array(p.human_id) FROM session_participants p
-                WHERE p.session_id = ? AND p.deleted_at IS NULL AND p.human_id <> '' AND p.source <> 'excluded') AS participant_human_ids
+                WHERE p.session_id = ? AND p.deleted_at IS NULL AND p.human_id <> '' AND p.source <> 'excluded') AS participant_human_ids,
+               (SELECT a.value_json FROM app_settings a WHERE a.id = 'who_spoke_dismissed:' || ? LIMIT 1) AS who_spoke_dismissed_setting
              ORDER BY row_kind DESC, started_at_ms, created_at, id"
                 .into(),
-            vec![json!(session), json!(session), json!(session), json!(session)],
+            vec![
+                json!(session),
+                json!(session),
+                json!(session),
+                json!(session),
+                json!(session),
+            ],
         );
         let watch = cx.spawn(async move |this, cx| {
             let mut watch = match async { reply?.receive().await }.await {
@@ -371,6 +386,8 @@ impl TranscriptView {
                                 this.word_sources = rendered.word_sources;
                                 this.latest_transcript = rendered.latest_transcript;
                                 this.transcript_revisions = rendered.transcript_revisions;
+                                this.who_spoke = rendered.who_spoke;
+                                this.who_spoke_dismissed |= rendered.who_spoke_dismissed;
                                 this.clear_refreshed_splits();
                                 this.hovered = None;
                                 this.sync_editors(cx);
@@ -410,6 +427,9 @@ impl TranscriptView {
             runtime,
             session,
             segments: Vec::new(),
+            who_spoke: who_spoke::WhoSpoke::default(),
+            who_spoke_saving: false,
+            who_spoke_dismissed: false,
             word_transcripts: HashMap::new(),
             word_sources: HashMap::new(),
             transcript_revisions: HashMap::new(),
@@ -427,6 +447,7 @@ impl TranscriptView {
             pending_splits: HashMap::new(),
             hovered: None,
             playing_ms: None,
+            playing: false,
             pending_reveal: None,
             reveal_scrolled: false,
             picker: None,
@@ -455,43 +476,6 @@ impl TranscriptView {
         }
     }
 
-    /// The session's saved audio: it decides the empty screen's copy, makes words seekable
-    /// and follows playback for the current line.
-    pub fn set_audio(&mut self, audio: Option<PathBuf>, cx: &mut Context<Self>) {
-        if self.audio == audio {
-            return;
-        }
-        self.audio = audio;
-        self.playing_ms = None;
-        self._playback = self.audio.clone().and_then(|path| {
-            let playback = cx.try_global::<MeetingServices>()?.playback.clone();
-            Some(cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(100))
-                        .await;
-                    let snapshot = playback.snapshot();
-                    let ms = (snapshot.path.as_ref() == Some(&path))
-                        .then_some(snapshot.position.as_millis() as i64)
-                        .filter(|ms| *ms > 0);
-                    if this
-                        .update(cx, |this, cx| {
-                            if this.playing_ms != ms {
-                                this.playing_ms = ms;
-                                cx.notify();
-                            }
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            }))
-        });
-        self.apply_pending_reveal(cx);
-        cx.notify();
-    }
-
     /// Scrolls to a verified source timestamp and plays from it when saved audio is ready.
     pub fn reveal_at(&mut self, start_ms: i64, cx: &mut Context<Self>) {
         self.pending_reveal = Some(start_ms.max(0));
@@ -512,8 +496,7 @@ impl TranscriptView {
                 .iter()
                 .position(|segment| segment.end_ms >= start_ms)
                 .unwrap_or(self.segments.len().saturating_sub(1));
-            let item =
-                index + usize::from(self.error.is_some()) + usize::from(self.has_detached_drafts());
+            let item = index + self.items_above_rows();
             if self.scroll.scroll_to_item(item) {
                 self.user_scrolled_away = true;
             }
@@ -528,6 +511,13 @@ impl TranscriptView {
             }
         }
         cx.notify();
+    }
+
+    /// What the scroll list shows before the first transcript row.
+    fn items_above_rows(&self) -> usize {
+        usize::from(self.error.is_some())
+            + usize::from(self.who_spoke_visible())
+            + usize::from(self.has_detached_drafts())
     }
 
     pub fn edit_mode(&self) -> bool {
@@ -1191,23 +1181,6 @@ impl TranscriptView {
         });
     }
 
-    /// Seeks and plays for a clicked word.
-    fn seek(&mut self, start_ms: i64, cx: &mut Context<Self>) {
-        #[cfg(test)]
-        self.sought_ms.push(start_ms);
-        let (Some(audio), Some(services)) = (&self.audio, cx.try_global::<MeetingServices>())
-        else {
-            return;
-        };
-        let playback = services.playback.clone();
-        // The player is shared: another window's note may have its own recording loaded.
-        if playback.snapshot().path.as_ref() != Some(audio) {
-            let _ = playback.send(Command::Open(audio.clone()));
-        }
-        let _ = playback.send(Command::Seek(Duration::from_millis(start_ms.max(0) as u64)));
-        let _ = playback.send(Command::Play);
-    }
-
     fn live(&self, cx: &App) -> Option<LiveMeeting> {
         self.live
             .as_ref()
@@ -1282,6 +1255,8 @@ struct RenderedTranscripts {
     word_sources: HashMap<String, crate::meeting::store::SplitSourceWord>,
     latest_transcript: Option<Arc<str>>,
     transcript_revisions: HashMap<Arc<str>, i64>,
+    who_spoke: who_spoke::WhoSpoke,
+    who_spoke_dismissed: bool,
 }
 
 fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
@@ -1297,6 +1272,7 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
     let mut participant_human_ids = Vec::new();
     let mut speaker_context = None;
     let mut raw_self_human_id = None;
+    let mut who_spoke_dismissed = false;
     for row in rows {
         for human in parse(row, "humans")? {
             if let (Some(human_id), Some(name)) = (human["id"].as_str(), human["name"].as_str())
@@ -1315,6 +1291,10 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
             raw_self_human_id = row["self_human_setting"]
                 .as_str()
                 .and_then(speaker::parse_self_human_id);
+            who_spoke_dismissed = row["who_spoke_dismissed_setting"]
+                .as_str()
+                .and_then(|raw| serde_json::from_str::<bool>(raw).ok())
+                .unwrap_or(false);
             for participant in parse(row, "participant_human_ids")? {
                 if let Some(id) = participant.as_str().filter(|id| !id.is_empty())
                     && !participant_human_ids.iter().any(|known| known == id)
@@ -1360,6 +1340,16 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
             default_direct_mic_self: !speaker::is_imported_source(row["source"].as_str()),
         });
     }
+    let self_human_id = raw_self_human_id.clone();
+    let invited: Vec<RenderTranscriptHuman> = humans
+        .iter()
+        .filter(|human| participant_human_ids.contains(&human.human_id))
+        .cloned()
+        .collect();
+    let owner_name = humans
+        .iter()
+        .find(|human| Some(&human.human_id) == self_human_id.as_ref())
+        .map(|human| human.name.clone());
     let self_identity = raw_self_human_id
         .and_then(|id| {
             humans
@@ -1375,12 +1365,20 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
         self_identity.human_id.clone(),
         humans,
     );
+    let who_spoke = who_spoke::analyse(
+        &merge(&segments),
+        &invited,
+        self_human_id.as_deref(),
+        owner_name.as_deref(),
+    );
     Ok(RenderedTranscripts {
         segments,
         word_transcripts,
         word_sources,
         latest_transcript,
         transcript_revisions,
+        who_spoke,
+        who_spoke_dismissed,
     })
 }
 
@@ -1532,9 +1530,11 @@ fn seekable(word: &SegmentWord) -> bool {
     word.is_final
 }
 
-/// Speakers are told apart by name, not colour: one accent per screen. You, on the
-/// microphone, read in the foreground; everyone else is muted.
-fn segment_color(key: &SegmentKey, colors: &Theme) -> Hsla {
+/// Each named or suggested voice has its own colour, the same as in Who spoke when.
+fn segment_color(key: &SegmentKey, voice_color: Option<usize>, colors: &Theme) -> Hsla {
+    if let Some(index) = voice_color {
+        return who_spoke::voice_color(index, colors);
+    }
     if key.speaker_human_id.is_none() && key.channel == ChannelProfile::DirectMic {
         colors.foreground
     } else {
@@ -1616,10 +1616,11 @@ fn waveform(colors: Theme) -> gpui::AnyElement {
 fn button(
     id: &'static str,
     colors: Theme,
-    label: &'static str,
+    label: impl Into<SharedString>,
     icon: Option<(&'static str, f32)>,
     primary: bool,
 ) -> gpui::Stateful<gpui::Div> {
+    let label = label.into();
     let color = if primary {
         colors.primary_foreground
     } else {
@@ -1627,7 +1628,7 @@ fn button(
     };
     div()
         .id(id)
-        .a11y_button(label)
+        .a11y_button(label.clone())
         .h_7()
         .px_3()
         .rounded(crate::ui::theme::radius::CONTROL)
@@ -2202,9 +2203,7 @@ impl TranscriptView {
     fn reveal_found(&mut self) {
         let active = self.find.as_ref().map_or(0, |find| find.2);
         if let Some((row, _)) = self.found().get(active)
-            && self.scroll.scroll_to_item(
-                row + usize::from(self.error.is_some()) + usize::from(self.has_detached_drafts()),
-            )
+            && self.scroll.scroll_to_item(row + self.items_above_rows())
         {
             self.user_scrolled_away = true;
         }
@@ -2560,9 +2559,8 @@ impl Render for TranscriptView {
                     );
                 }
                 let detached_panel = self.detached_drafts_panel(colors, cx);
-                let is_live = live.is_some();
-                self.sync_live_anchor(is_live);
-                self.scroll.sync_render(is_live);
+                self.sync_live_anchor(live.is_some());
+                self.scroll.sync_render(live.is_some());
                 frame
                     .on_mouse_move(cx.listener(Self::transcript_mouse_move))
                     .on_mouse_up(MouseButton::Left, cx.listener(Self::transcript_mouse_up))
@@ -2610,6 +2608,7 @@ impl Render for TranscriptView {
                                         .child(format!("Transcript unavailable: {error}")),
                                 )
                             })
+                            .children(self.who_spoke_card(colors, cx))
                             .children(detached_panel)
                             .children(children)
                             // Words so far, and more on the way.
@@ -2901,7 +2900,7 @@ impl TranscriptView {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let color = segment_color(&row.key, &colors);
+        let color = segment_color(&row.key, self.voice_color_of(&row.id), &colors);
         let open = self
             .picker
             .as_ref()
@@ -3304,29 +3303,6 @@ impl TranscriptView {
             }
             _ => {}
         }
-    }
-
-    /// Pause while playing, otherwise play this note's recording.
-    fn toggle_playback(&mut self, cx: &mut Context<Self>) {
-        let (Some(audio), Some(services)) =
-            (self.audio.clone(), cx.try_global::<MeetingServices>())
-        else {
-            return;
-        };
-        if self.live(cx).is_some() {
-            return;
-        }
-        let playback = services.playback.clone();
-        let snapshot = playback.snapshot();
-        if snapshot.path.as_ref() != Some(&audio) {
-            let _ = playback.send(Command::Open(audio));
-            let _ = playback.send(Command::Play);
-            return;
-        }
-        let _ = playback.send(match snapshot.state() {
-            State::Playing => Command::Pause,
-            State::Paused | State::Stopped => Command::Play,
-        });
     }
 
     /// Opens the Transcript tab context menu.

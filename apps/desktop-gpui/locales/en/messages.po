@@ -1890,6 +1890,42 @@ msgstr "Summary format cannot be empty."
 msgid "Couldn't write your notes"
 msgstr "Couldn't write your notes"
 
+msgid "Add name"
+msgstr "Add name"
+
+msgid "Add name for {name}"
+msgstr "Add name for {name}"
+
+msgid "Change"
+msgstr "Change"
+
+msgid "Change {name}"
+msgstr "Change {name}"
+
+msgid "Names come from the calendar invite and from what people said. Nothing changes until you press the button."
+msgstr "Names come from the calendar invite and from what people said. Nothing changes until you press the button."
+
+msgid "Not on the invite"
+msgstr "Not on the invite"
+
+msgid "Pause {name}"
+msgstr "Pause {name}"
+
+msgid "Play {name}"
+msgstr "Play {name}"
+
+msgid "Use all {count} names"
+msgstr "Use all {count} names"
+
+msgid "Use both names"
+msgstr "Use both names"
+
+msgid "Use this name"
+msgstr "Use this name"
+
+msgid "Who spoke when"
+msgstr "Who spoke when"
+
 msgid "You're out of hours"
 msgstr "You're out of hours"
 

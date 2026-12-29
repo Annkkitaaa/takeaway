@@ -974,10 +974,10 @@ impl TranscriptView {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn sql(runtime: &desktop_runtime::RuntimeHandle, sql: &str) -> Vec<Value> {
+    pub(in super::super) fn sql(runtime: &desktop_runtime::RuntimeHandle, sql: &str) -> Vec<Value> {
         let query = sql.to_owned();
         let reply = runtime
             .submit(move |services| async move {
@@ -990,7 +990,7 @@ mod tests {
             .unwrap();
         futures::executor::block_on(reply.receive()).unwrap()
     }
-    fn settle(
+    pub(in super::super) fn settle(
         cx: &mut gpui::VisualTestContext,
         done: &dyn Fn(&mut gpui::VisualTestContext) -> bool,
     ) {
