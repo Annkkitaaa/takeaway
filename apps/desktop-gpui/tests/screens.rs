@@ -109,6 +109,11 @@ fn main() {
         chat_edits(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("TAKEAWAY_SCREENS_ONLY").as_deref() == Ok("bring") {
+        who_spoke(&mut cx, window, &runtime, profile.path(), &out);
+        bring(&mut cx, window, &out);
+        return;
+    }
     if std::env::var("TAKEAWAY_SCREENS_ONLY").as_deref() == Ok("ai-features") {
         ai_features(&mut cx, window, &runtime, profile.path(), &out);
         return;
@@ -2309,6 +2314,97 @@ fn finish_onboarding(runtime: &RuntimeHandle) {
 /// Each onboarding step from seeded state, so no permission, account or audio is touched. The
 /// downloaded app's path first, which can't skip the account step, then a build from source's.
 /// The Action items page with a few items, all done, then empty. Made-up meetings and people.
+fn who_spoke(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    profile: &std::path::Path,
+    out: &std::path::Path,
+) {
+    use desktop_gpui::meeting::{MeetingServices, playback::Command};
+    script(runtime, include_str!("screens/late/who-spoke.sql"));
+    let audio = profile.join("vault/sessions/s-retro");
+    std::fs::create_dir_all(&audio).unwrap();
+    std::fs::write(audio.join("audio.wav"), wav(240)).unwrap();
+    settle(cx);
+    let resize = |cx: &mut HeadlessAppContext, width: f32, height: f32| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.resize(size(px(width), px(height)));
+            window.bounds_changed(cx);
+        })
+        .unwrap();
+        settle(cx);
+    };
+    open(cx, window, Route::Session(SessionId("s-retro".into())));
+    click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
+    capture(cx, window, out, "who-1-first");
+    let playing = cx.update(|cx| {
+        cx.try_global::<MeetingServices>().is_some_and(|services| {
+            let _ = services
+                .playback
+                .send(Command::Open(audio.join("audio.wav")));
+            let _ = services
+                .playback
+                .send(Command::Seek(Duration::from_millis(152_500)));
+            true
+        })
+    });
+    println!("player there: {playing}");
+    std::thread::sleep(Duration::from_millis(700));
+    settle(cx);
+    capture(cx, window, out, "who-2-at-a-moment");
+    open(cx, window, Route::Session(SessionId("s-critique".into())));
+    click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
+    resize(cx, WINDOW.0, 1000.);
+    capture(cx, window, out, "who-3-eight-voices");
+    open(cx, window, Route::Session(SessionId("s-retro".into())));
+    resize(cx, WINDOW.0, 900.);
+    click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
+    for width in [1440., 768., 600., 420.] {
+        resize(cx, width, 900.);
+        capture(cx, window, out, &format!("who-4-width-{width}"));
+    }
+}
+
+fn bring(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    out: &std::path::Path,
+) {
+    open(cx, window, Route::Settings("imports".into()));
+    let names = [
+        "choose",
+        "sign-in",
+        "moving",
+        "arrived",
+        "most",
+        "free-plan",
+        "files",
+    ];
+    for (width, height) in [(1080., 720.), (700., 640.)] {
+        for (index, name) in names.iter().enumerate() {
+            desktop_gpui::product::local::imports::PICTURE
+                .store(index + 1, std::sync::atomic::Ordering::SeqCst);
+            // One pixel of difference makes every view draw again.
+            for step in [1., 0.] {
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.resize(size(px(width + step), px(height)));
+                    window.bounds_changed(cx);
+                    window.refresh();
+                })
+                .unwrap();
+                settle(cx);
+            }
+            capture(
+                cx,
+                window,
+                out,
+                &format!("bring-{width}-{}-{name}", index + 1),
+            );
+        }
+    }
+}
+
 fn capture_action_items(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,

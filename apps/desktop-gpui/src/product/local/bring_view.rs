@@ -252,6 +252,41 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<ImportsView>,
 ) -> Div {
+    let all = |errors| ImportResult {
+        discovered: 342,
+        imported: 342 - errors,
+        matched: 0,
+        conflicts: 0,
+        errors,
+    };
+    let latest = Some(("Product sync".to_owned(), "14 October".to_owned()));
+    match imports::PICTURE.load(std::sync::atomic::Ordering::SeqCst) {
+        1 => view.stage = Stage::Choose,
+        2 => view.stage = Stage::SigningIn,
+        3 => {
+            view.stage = Stage::Moving {
+                done: 128,
+                total: 342,
+                latest,
+            }
+        }
+        4 | 5 => {
+            let errors = if imports::PICTURE.load(std::sync::atomic::Ordering::SeqCst) == 5 {
+                4
+            } else {
+                0
+            };
+            view.stage = Stage::Arrived {
+                source: "Granola",
+                result: all(errors),
+                transcripts: 318,
+                first_year: Some(2024),
+            }
+        }
+        6 => view.stage = Stage::FreePlan,
+        7 => view.stage = Stage::Files,
+        _ => {}
+    }
     match view.stage.clone() {
         Stage::Choose => choose(view, colors, window, cx),
         Stage::SigningIn => moving(view, None, colors, window, cx),

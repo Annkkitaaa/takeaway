@@ -209,6 +209,9 @@ pub struct TextFile {
     pub content: String,
 }
 
+/// Throwaway: the stage to draw for a picture.
+pub static PICTURE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Each provider's latest run, newest first.
 pub async fn history(runtime: &RuntimeHandle) -> Result<Vec<ImportRun>> {
     let rows = runtime
