@@ -718,7 +718,14 @@ impl TranscriptView {
             .py(px(9.))
             .px(px(12.))
             .rounded(px(8.))
-            .when(at.is_some(), |row| row.bg(colors.background))
+            .when(at.is_some(), |row| {
+                // In Night the card and the window share one colour.
+                row.bg(if is_dark(colors) {
+                    colors.muted
+                } else {
+                    colors.background
+                })
+            })
             .child(row)
             // A narrow window has no room beside the name, so the wave takes its own line.
             .children(speech.map(|speech| speech.pt(px(6.))))
@@ -816,7 +823,7 @@ mod tests {
         for colors in [Theme::light(), Theme::dark()] {
             for index in 0..VOICE_COLORS.len() {
                 let color = voice_color(index, &colors);
-                for back in [colors.card, colors.background] {
+                for back in [colors.card, colors.background, colors.muted] {
                     let contrast = crate::ui::theme::tests::contrast(color, back);
                     assert!(contrast >= 4.5, "voice {index} has contrast {contrast}");
                 }
