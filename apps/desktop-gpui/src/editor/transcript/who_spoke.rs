@@ -159,7 +159,9 @@ pub(super) fn analyse(
                 .map(|human| human.human_id.clone());
             let play = suggestion
                 .as_ref()
-                .and_then(|suggestion| lines.get(suggestion.turn))
+                // A name can be heard in someone else's turn; play this voice, not theirs.
+                .filter(|suggestion| voice.lines.contains(&suggestion.turn))
+                .map(|suggestion| &lines[suggestion.turn])
                 .map(|line| Turn {
                     start_ms: line.start_ms,
                     end_ms: line.end_ms,
@@ -219,14 +221,14 @@ fn avatar(letters: String, color: Hsla, on_color: Hsla) -> impl IntoElement {
     div()
         .size(px(52.))
         .flex_shrink_0()
-        .rounded_full()
+        .rounded(radius::ROUND)
         .border_2()
         .border_color(color)
         .p(px(2.))
         .child(
             div()
                 .size_full()
-                .rounded_full()
+                .rounded(radius::ROUND)
                 .bg(color)
                 .flex()
                 .items_center()
@@ -541,7 +543,7 @@ impl TranscriptView {
             ))
             .size(px(30.))
             .flex_shrink_0()
-            .rounded_full()
+            .rounded(radius::ROUND)
             .border_1()
             .border_color(colors.input)
             .flex()
@@ -768,6 +770,17 @@ mod tests {
     }
 
     #[test]
+    fn play_starts_the_voice_itself_when_someone_else_said_the_name() {
+        let rows = [
+            row("0", 0, None, "Speaker 1", "Thanks, Karan."),
+            row("5", 1, None, "Speaker 2", "Happy to help."),
+        ];
+        let who = analyse(&rows, &[], None, None);
+        assert_eq!(who.people[1].name(), "Karan");
+        assert_eq!(who.people[1].play.unwrap().start_ms, 5_000);
+    }
+
+    #[test]
     fn a_shared_microphone_is_not_all_you() {
         let mut shared = row("0", 0, None, "Speaker 1", "Hello.");
         shared.key.channel = ChannelProfile::DirectMic;
@@ -797,5 +810,79 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[gpui::test]
+    fn using_the_names_saves_them_and_closes_the_card(cx: &mut gpui::TestAppContext) {
+        use super::super::speakers::tests::{settle, sql};
+
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        for statement in [
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Launch plan'), ('later', 'Later')",
+            "INSERT INTO humans (id, name) VALUES ('priya', 'Priya Shah')",
+            "INSERT INTO session_participants (id, session_id, human_id, source) VALUES ('p1', 's', 'priya', 'manual'), ('p2', 'later', 'priya', 'manual')",
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json, speaker_hints_json)
+            SELECT 't-' || id, id, 0, 9000,
+              '[{"id":"a","text":"Hi, Priya here.","start_ms":100,"end_ms":900,"channel":1},{"id":"b","text":"Karan here.","start_ms":3000,"end_ms":4000,"channel":1}]',
+              '[{"id":"a:h","word_id":"a","type":"provider_speaker_index","value":"{\"speaker_index\":0,\"channel\":1}"},{"id":"b:h","word_id":"b","type":"provider_speaker_index","value":"{\"speaker_index\":1,\"channel\":1}"}]'
+            FROM sessions WHERE id IN ('s', 'later')"#,
+        ] {
+            sql(&runtime, statement);
+        }
+
+        let store = runtime.clone();
+        let (view, window) = cx.add_window_view(|_, cx| {
+            TranscriptView::new(store, desktop_runtime::SessionId("s".into()), cx)
+        });
+        settle(window, &|cx| {
+            view.read_with(cx, |view, _| view.who_spoke_visible())
+        });
+        view.read_with(window, |view, _| {
+            let names: Vec<&str> = view.who_spoke.people.iter().map(Person::name).collect();
+            assert_eq!(names, ["Priya Shah", "Karan"]);
+            assert_eq!(view.items_above_rows(), 1);
+            assert!(
+                view.segments
+                    .iter()
+                    .all(|s| s.speaker_label.starts_with("Speaker "))
+            );
+        });
+        view.update(window, |view, cx| view.use_suggested_names(cx));
+        settle(window, &|cx| {
+            view.read_with(cx, |view, _| {
+                let labels: Vec<&str> = view
+                    .segments
+                    .iter()
+                    .map(|s| s.speaker_label.as_str())
+                    .collect();
+                labels == ["Priya Shah", "Karan"] && !view.who_spoke_visible()
+            })
+        });
+
+        // "Not now" is remembered for its own meeting the next time the note opens.
+        let store = runtime.clone();
+        let (view, window) = cx.add_window_view(|_, cx| {
+            TranscriptView::new(store, desktop_runtime::SessionId("later".into()), cx)
+        });
+        settle(window, &|cx| {
+            view.read_with(cx, |view, _| view.who_spoke_visible())
+        });
+        view.update(window, |view, cx| view.dismiss_who_spoke(cx));
+        let (again, window) = cx.add_window_view(|_, cx| {
+            TranscriptView::new(runtime, desktop_runtime::SessionId("later".into()), cx)
+        });
+        settle(window, &|cx| {
+            again.read_with(cx, |view, _| {
+                view.who_spoke_dismissed && !view.segments.is_empty()
+            })
+        });
+        again.read_with(window, |view, _| assert!(!view.who_spoke_visible()));
     }
 }

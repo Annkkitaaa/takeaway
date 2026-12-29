@@ -325,7 +325,8 @@ impl TranscriptView {
                     AND json_extract(t.metadata_json, '$.self_human_id') = h.id
                   )
                 )) AS humans,
-               NULL AS participant_human_ids
+               NULL AS participant_human_ids,
+               NULL AS who_spoke_dismissed_setting
              FROM transcripts t
              WHERE t.session_id = ? AND t.deleted_at IS NULL
              UNION ALL
@@ -346,7 +347,7 @@ impl TranscriptView {
                 )) AS humans,
                (SELECT json_group_array(p.human_id) FROM session_participants p
                 WHERE p.session_id = ? AND p.deleted_at IS NULL AND p.human_id <> '' AND p.source <> 'excluded') AS participant_human_ids,
-                (SELECT a.value_json FROM app_settings a WHERE a.id = 'who_spoke_dismissed:' || ? LIMIT 1) AS who_spoke_dismissed_setting
+               (SELECT a.value_json FROM app_settings a WHERE a.id = 'who_spoke_dismissed:' || ? LIMIT 1) AS who_spoke_dismissed_setting
              ORDER BY row_kind DESC, started_at_ms, created_at, id"
                 .into(),
             vec![
