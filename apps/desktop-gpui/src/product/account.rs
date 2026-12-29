@@ -110,6 +110,11 @@ impl gpui::Global for Returned {}
 
 /// Nothing once the plan has changed.
 pub fn plan_notice(cx: &App) -> Option<PlanNotice> {
+    match std::env::var("TAKEAWAY_PICTURE_NOTICE").as_deref() {
+        Ok("updating") => return Some(PlanNotice::Updating),
+        Ok("unchanged") => return Some(PlanNotice::Unchanged),
+        _ => {}
+    }
     let account = cx.try_global::<crate::application_services::PlatformAccount>()?;
     let notice = cx.try_global::<Returned>()?.0;
     notice.filter(|_| account.awaiting_plan())

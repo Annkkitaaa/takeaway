@@ -1722,6 +1722,19 @@ fn account_states(
         }
         capture(cx, window, out, &format!("settings-{name}"));
     }
+    for notice in ["updating", "unchanged"] {
+        // Throwaway picture branch, one test in this process.
+        unsafe { std::env::set_var("TAKEAWAY_PICTURE_NOTICE", notice) };
+        for (kind, state) in [("trial", trial.clone()), ("paid", paid.clone())] {
+            cx.update(|cx| account::set(state, cx));
+            open(cx, window, Route::Home);
+            open(cx, window, Route::Settings("billing".into()));
+            capture(cx, window, out, &format!("plan-{notice}-{kind}-billing"));
+            open(cx, window, Route::Home);
+            capture(cx, window, out, &format!("plan-{notice}-{kind}-home"));
+        }
+        unsafe { std::env::remove_var("TAKEAWAY_PICTURE_NOTICE") };
+    }
     // The sidebar's trial card, then every upgrade button while checkout opens.
     cx.update(|cx| account::set(trial, cx));
     settle(cx);
