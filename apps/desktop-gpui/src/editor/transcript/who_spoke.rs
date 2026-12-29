@@ -180,7 +180,7 @@ pub(super) fn analyse(
                     .iter()
                     .flat_map(|&position| {
                         let words = &rows[position].words;
-                        sentence_lines(words).into_iter().map(|range| {
+                        sentence_lines(words).into_iter().map(move |range| {
                             let words = &words[range];
                             let text: Vec<&str> =
                                 words.iter().map(|word| word.text.trim()).collect();
@@ -213,6 +213,69 @@ pub(super) fn analyse(
 
 fn card_visible(live: bool, editing: bool, read_only: bool, dismissed: bool, names: usize) -> bool {
     !live && !editing && !read_only && !dismissed && names > 0
+}
+
+fn avatar(letters: String, color: Hsla, on_color: Hsla) -> impl IntoElement {
+    div()
+        .size(px(52.))
+        .flex_shrink_0()
+        .rounded_full()
+        .border_2()
+        .border_color(color)
+        .p(px(2.))
+        .child(
+            div()
+                .size_full()
+                .rounded_full()
+                .bg(color)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(15.))
+                .font_weight(MEDIUM)
+                .text_color(on_color)
+                .child(letters),
+        )
+}
+
+/// The whole meeting from left to right, raised where this voice speaks.
+fn wave(
+    turns: Vec<Turn>,
+    total_ms: i64,
+    at: Option<i64>,
+    color: Hsla,
+    colors: Theme,
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let width = f32::from(bounds.size.width);
+            let middle = bounds.origin.y + bounds.size.height / 2.;
+            let mut paint = |x: f32, width: f32, height: f32, color: Hsla| {
+                window.paint_quad(radius::pill_fill(
+                    Bounds::new(
+                        point(bounds.origin.x + px(x), middle - px(height / 2.)),
+                        size(px(width), px(height)),
+                    ),
+                    color,
+                ));
+            };
+            for bar in bars(&turns, total_ms, width) {
+                paint(
+                    bar.x,
+                    2.5,
+                    bar.height,
+                    if bar.on { color } else { colors.border },
+                );
+            }
+            if let Some(ms) = at {
+                let share = (ms as f64 / total_ms.max(1) as f64).clamp(0., 1.) as f32;
+                paint(share * (width - 2.), 2., 36., colors.foreground);
+            }
+        },
+    )
+    .w_full()
+    .h(px(30.))
 }
 
 impl TranscriptView {
@@ -454,6 +517,56 @@ impl TranscriptView {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn play_button(
+        &self,
+        index: usize,
+        name: &str,
+        playing: bool,
+        start_ms: Option<i64>,
+        color: Hsla,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        div()
+            .id(("who-spoke-play", index))
+            .a11y_button(tf(
+                if playing {
+                    "Pause {name}"
+                } else {
+                    "Play {name}"
+                },
+                &[("name", name)],
+                cx,
+            ))
+            .size(px(30.))
+            .flex_shrink_0()
+            .rounded_full()
+            .border_1()
+            .border_color(colors.input)
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if playing {
+                    this.toggle_playback(cx);
+                } else if let Some(start_ms) = start_ms {
+                    this.seek(start_ms, cx);
+                }
+            }))
+            .child(
+                svg()
+                    .path(if playing {
+                        "meeting/PauseIcon.svg"
+                    } else {
+                        "meeting/PlayIcon.svg"
+                    })
+                    .size(px(14.))
+                    .text_color(color),
+            )
+    }
+
     fn voice_row(
         &self,
         index: usize,
@@ -492,83 +605,15 @@ impl TranscriptView {
         } else {
             t("Not on the invite", cx)
         };
-        let avatar = if unsure {
+        let letters = if unsure {
             name.trim_start_matches("Speaker ").to_owned()
         } else {
             initials(&name)
         };
         let play = self.audio.is_some().then(|| {
             let start_ms = person.play.map(|turn| turn.start_ms);
-            div()
-                .id(("who-spoke-play", index))
-                .a11y_button(tf(
-                    if playing {
-                        "Pause {name}"
-                    } else {
-                        "Play {name}"
-                    },
-                    &[("name", &name)],
-                    cx,
-                ))
-                .size(px(30.))
-                .flex_shrink_0()
-                .rounded_full()
-                .border_1()
-                .border_color(colors.input)
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if playing {
-                        this.toggle_playback(cx);
-                    } else if let Some(start_ms) = start_ms {
-                        this.seek(start_ms, cx);
-                    }
-                }))
-                .child(
-                    svg()
-                        .path(if playing {
-                            "meeting/PauseIcon.svg"
-                        } else {
-                            "meeting/PlayIcon.svg"
-                        })
-                        .size(px(14.))
-                        .text_color(color),
-                )
+            self.play_button(index, &name, playing, start_ms, color, colors, cx)
         });
-        let turns = voice.turns.clone();
-        let total_ms = self.who_spoke.total_ms;
-        let wave = canvas(
-            |_, _, _| (),
-            move |bounds, (), window, _| {
-                let width = f32::from(bounds.size.width);
-                let middle = bounds.origin.y + bounds.size.height / 2.;
-                let mut paint = |x: f32, width: f32, height: f32, color: Hsla| {
-                    window.paint_quad(radius::pill_fill(
-                        Bounds::new(
-                            point(bounds.origin.x + px(x), middle - px(height / 2.)),
-                            size(px(width), px(height)),
-                        ),
-                        color,
-                    ));
-                };
-                for bar in bars(&turns, total_ms, width) {
-                    paint(
-                        bar.x,
-                        2.5,
-                        bar.height,
-                        if bar.on { color } else { colors.border },
-                    );
-                }
-                if let Some(ms) = at {
-                    let share = (ms as f64 / total_ms.max(1) as f64).clamp(0., 1.) as f32;
-                    paint(share * (width - 2.), 2., 36., colors.foreground);
-                }
-            },
-        )
-        .w_full()
-        .h(px(30.));
         let action = if suggested {
             Some((t("Change", cx), "Change {name}"))
         } else if unsure {
@@ -598,28 +643,7 @@ impl TranscriptView {
             .px(px(12.))
             .rounded(px(8.))
             .when(at.is_some(), |row| row.bg(colors.background))
-            .child(
-                div()
-                    .size(px(52.))
-                    .flex_shrink_0()
-                    .rounded_full()
-                    .border_2()
-                    .border_color(color)
-                    .p(px(2.))
-                    .child(
-                        div()
-                            .size_full()
-                            .rounded_full()
-                            .bg(color)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(15.))
-                            .font_weight(MEDIUM)
-                            .text_color(colors.card)
-                            .child(avatar),
-                    ),
-            )
+            .child(avatar(letters, color, colors.card))
             .child(
                 div()
                     .w(px(142.))
@@ -647,7 +671,13 @@ impl TranscriptView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(wave)
+                    .child(wave(
+                        voice.turns.clone(),
+                        self.who_spoke.total_ms,
+                        at,
+                        color,
+                        colors,
+                    ))
                     .children(sentence.map(|text| {
                         div()
                             .truncate()
