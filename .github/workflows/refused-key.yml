@@ -1,0 +1,34 @@
+# Throwaway branch: runs two tests 40 times on Windows, before and after. Never merged.
+name: Refused key
+on:
+  push:
+    branches: [refused-key-windows]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - shell: bash
+        run: |
+          file=crates/listener2-core/src/batch/simple/tests/refused_key.rs
+          count() {
+            cargo test --config .github/ci-rust.toml --locked -p listener2-core --lib --no-run
+            failed=0
+            for _ in $(seq 1 40); do
+              cargo test --config .github/ci-rust.toml --locked -p listener2-core --lib refused_key >run.log 2>&1 || { failed=$((failed + 1)); grep -E "left:|right:" run.log | head -4; }
+              grep -q "2 passed\|2 failed\|1 failed" run.log
+            done
+            echo "RESULT $1: $failed of 40 runs failed"
+          }
+          cp "$file" new.rs
+          sed -i 's/|_: Bytes| async/|| async/; /^use axum::body::Bytes;$/d' "$file"
+          count before
+          cp new.rs "$file"
+          touch "$file"
+          count after
