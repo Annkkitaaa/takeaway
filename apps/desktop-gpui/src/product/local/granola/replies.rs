@@ -81,9 +81,11 @@ pub(super) fn meetings(reply: &str) -> Listing {
     Listing::Whole(found)
 }
 
+type Tag<'a> = (Vec<(String, String)>, bool, &'a str);
+
 /// The opening tag's attributes, whether it closes itself, and what follows it. A `>` inside
 /// quotes is part of a title.
-fn tag<'a>(text: &'a str, name: &str) -> Option<(Vec<(String, String)>, bool, &'a str)> {
+fn tag<'a>(text: &'a str, name: &str) -> Option<Tag<'a>> {
     let mut rest = text.strip_prefix('<')?.strip_prefix(name)?;
     let mut attributes = Vec::new();
     loop {

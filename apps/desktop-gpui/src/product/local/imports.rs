@@ -710,7 +710,23 @@ mod tests {
             assert_eq!(same.imported, 0);
             assert_eq!((edited.imported, edited.conflicts), (0, 1));
             assert_eq!(known_ids(&runtime, "other").await.unwrap(), ["m1"]);
-            assert_eq!(history(&runtime).await.unwrap().len(), 3);
+            // The page shows each provider's newest run, however many came before it.
+            run(
+                &runtime,
+                "zoom",
+                vec![file(r#"{"id":"z1","title":"Call","notes":"c"}"#)],
+            )
+            .await
+            .unwrap();
+            let runs = history(&runtime).await.unwrap();
+            let shown = runs
+                .iter()
+                .map(|run| {
+                    let result = &run.result;
+                    (run.provider_id.as_str(), result.imported, result.conflicts)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(shown, [("zoom", 1, 0), ("other", 0, 1)]);
             runtime.shutdown().await.unwrap();
         });
     }

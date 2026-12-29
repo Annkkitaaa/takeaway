@@ -243,11 +243,7 @@ pub(super) fn arrived_stats(
 }
 
 fn filled_dots(done: usize, total: usize) -> usize {
-    if total == 0 {
-        0
-    } else {
-        done.min(total) * DOTS / total
-    }
+    (done.min(total) * DOTS).checked_div(total).unwrap_or(0)
 }
 
 pub(super) fn render(
@@ -592,9 +588,12 @@ fn progress_dots(done: usize, total: usize, colors: &Theme) -> impl IntoElement 
     .h(px(8.))
 }
 
+/// Meetings done, meetings in all, and the latest one's title and date.
+type Moved = (usize, usize, Option<(String, String)>);
+
 fn moving(
     view: &ImportsView,
-    moved: Option<(usize, usize, Option<(String, String)>)>,
+    moved: Option<Moved>,
     colors: &Theme,
     window: &mut Window,
     cx: &mut Context<ImportsView>,
