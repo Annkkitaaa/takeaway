@@ -209,7 +209,7 @@ mod tests {
 <meeting id="a1" title="Q1 &amp; Q2 > plan" date="Feb 4, 2026 7:30 PM" captured_by_me="true">
   <known_participants>
   Ada (note creator) from Acme &lt;ada@example.com&gt;,
-  Bob <bob@example.com>
+  Bob from Acme <bob@example.com>
   </known_participants>
   <summary>
 ## Decisions

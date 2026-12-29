@@ -376,7 +376,7 @@ fn brand_logo(path: &'static str, size: f32, radius: f32, colors: &Theme) -> Div
         .border_1()
         .border_color(colors.border)
         .bg(colors.card)
-        .child(img(path).size(px(size)))
+        .child(img(path).size_full().rounded(px(radius - 1.)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -510,21 +510,27 @@ fn choose(
         .child(pick_card(granola, granola_button, colors, cx))
         .child(pick_card(circleback, circleback_button, colors, cx));
     stage_root(cx, colors)
-        .child(headline(
-            "bring-choose-heading",
-            i18n::t_resolved("Bring your meetings with you", cx),
-            colors,
-        ))
-        .child(paragraph(
-            "bring-choose-detail",
-            i18n::t_resolved(
-                "Sign in once and we’ll do the rest. Your old notes stay just as you wrote them.",
-                cx,
+        .child(
+            headline(
+                "bring-choose-heading",
+                i18n::t_resolved("Bring your meetings with you", cx),
+                colors,
             )
-            .text,
-            Some(i18n::current_locale(cx)),
-            colors,
-        ))
+            .when(narrow, |heading| heading.text_size(px(34.))),
+        )
+        .child(
+            paragraph(
+                "bring-choose-detail",
+                i18n::t_resolved(
+                    "Sign in once and we’ll do the rest. Your old notes stay just as you wrote them.",
+                    cx,
+                )
+                .text,
+                Some(i18n::current_locale(cx)),
+                colors,
+            )
+            .max_w(px(340.)),
+        )
         .child(cards)
         .child(use_file)
         .when_some(
@@ -650,42 +656,49 @@ fn moving(
                 .max_w(px(640.))
                 .min_w_0()
                 .flex()
-                .items_center()
-                .gap(px(10.))
-                .rounded(radius::XL)
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.card)
-                .px(px(18.))
-                .py(px(10.))
-                .text_size(px(14.))
-                .line_height(px(20.))
+                .justify_center()
                 .child(
                     div()
-                        .id("bring-just-arrived")
-                        .a11y_text(arrived.text)
-                        .a11y_language(arrived.locale)
-                        .flex_shrink_0()
-                        .text_color(colors.muted_foreground)
-                        .child(arrived.text),
-                )
-                .child(
-                    div()
+                        .max_w_full()
                         .min_w_0()
-                        .truncate()
-                        .text_color(colors.foreground)
-                        .child(title),
-                )
-                .when(!date.is_empty(), |row| {
-                    row.child(
-                        div()
-                            .id("bring-latest-date")
-                            .a11y_text(date.clone())
-                            .flex_shrink_0()
-                            .text_color(colors.muted_foreground)
-                            .child(date),
-                    )
-                }),
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .rounded(radius::XL)
+                        .border_1()
+                        .border_color(colors.border)
+                        .bg(colors.card)
+                        .px(px(18.))
+                        .py(px(10.))
+                        .text_size(px(14.))
+                        .line_height(px(20.))
+                        .child(
+                            div()
+                                .id("bring-just-arrived")
+                                .a11y_text(arrived.text)
+                                .a11y_language(arrived.locale)
+                                .flex_shrink_0()
+                                .text_color(colors.muted_foreground)
+                                .child(arrived.text),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(colors.foreground)
+                                .child(title),
+                        )
+                        .when(!date.is_empty(), |row| {
+                            row.child(
+                                div()
+                                    .id("bring-latest-date")
+                                    .a11y_text(date.clone())
+                                    .flex_shrink_0()
+                                    .text_color(colors.muted_foreground)
+                                    .child(date),
+                            )
+                        }),
+                ),
         );
     }
     if let Some(cancel) = view.cancel.clone() {
@@ -721,7 +734,7 @@ fn arrived(
             &[("0", source)],
             cx,
         );
-        paragraph("bring-arrived-detail", text, Some(locale), colors)
+        paragraph("bring-arrived-detail", text, Some(locale), colors).max_w(px(340.))
     } else {
         let arrived = arrived_meetings(result).to_string();
         let review = result.errors.to_string();
@@ -751,7 +764,7 @@ fn arrived(
         .mb(px(26.))
         .size(px(64.))
         .child(icon("product/TakeawayMarkTight.svg", 64., colors.primary))
-        .child(badge);
+        .when(clean, |mark| mark.child(badge));
     let see = stage_button(
         "bring-see-meetings",
         i18n::t_resolved("See my meetings", cx),
