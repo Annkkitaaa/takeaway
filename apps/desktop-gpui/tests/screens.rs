@@ -1590,6 +1590,8 @@ fn who_spoke(
     resize(cx, WINDOW.0, 1000.);
     capture(cx, window, out, "who-3-eight-voices");
     open(cx, window, Route::Session(SessionId("s-retro".into())));
+    resize(cx, WINDOW.0, 900.);
+    click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     for width in [1440., 768., 600., 420.] {
         resize(cx, width, 900.);
         capture(cx, window, out, &format!("who-4-width-{width}"));
