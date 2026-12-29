@@ -105,6 +105,10 @@ fn main() {
     if coming::only_one_scene(&mut cx, window, &runtime, &out) {
         return;
     }
+    if std::env::var("TAKEAWAY_SCREENS_ONLY").as_deref() == Ok("who-spoke") {
+        who_spoke(&mut cx, window, &runtime, profile.path(), &out);
+        return;
+    }
     if std::env::var("TAKEAWAY_SCREENS_ONLY").as_deref() == Ok("chat-edits") {
         chat_edits(&mut cx, window, &runtime, &out);
         return;
@@ -1542,6 +1546,56 @@ fn note_depth(
 
 /// Billing and Developers in a window under 860 px, where the usage bar and the agent cards
 /// stack into one column.
+fn who_spoke(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    profile: &std::path::Path,
+    out: &std::path::Path,
+) {
+    use desktop_gpui::meeting::{MeetingServices, playback::Command};
+    script(runtime, include_str!("screens/late/who-spoke.sql"));
+    let audio = profile.join("vault/sessions/s-retro");
+    std::fs::create_dir_all(&audio).unwrap();
+    std::fs::write(audio.join("audio.wav"), wav(240)).unwrap();
+    settle(cx);
+    let resize = |cx: &mut HeadlessAppContext, width: f32, height: f32| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.resize(size(px(width), px(height)));
+            window.bounds_changed(cx);
+        })
+        .unwrap();
+        settle(cx);
+    };
+    open(cx, window, Route::Session(SessionId("s-retro".into())));
+    click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
+    capture(cx, window, out, "who-1-first");
+    let playing = cx.update(|cx| {
+        cx.try_global::<MeetingServices>().is_some_and(|services| {
+            let _ = services
+                .playback
+                .send(Command::Open(audio.join("audio.wav")));
+            let _ = services
+                .playback
+                .send(Command::Seek(Duration::from_millis(152_500)));
+            true
+        })
+    });
+    println!("player there: {playing}");
+    std::thread::sleep(Duration::from_millis(700));
+    settle(cx);
+    capture(cx, window, out, "who-2-at-a-moment");
+    open(cx, window, Route::Session(SessionId("s-critique".into())));
+    click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
+    resize(cx, WINDOW.0, 1000.);
+    capture(cx, window, out, "who-3-eight-voices");
+    open(cx, window, Route::Session(SessionId("s-retro".into())));
+    for width in [1440., 768., 600., 420.] {
+        resize(cx, width, 900.);
+        capture(cx, window, out, &format!("who-4-width-{width}"));
+    }
+}
+
 fn settings_narrow(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
