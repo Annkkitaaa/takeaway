@@ -447,6 +447,64 @@ class DocsOnlyTests(unittest.TestCase):
         self.assertEqual(yml.count("actions: write # delete this job"), 2)
 
 
+class SkipListTests(unittest.TestCase):
+    """Nothing Rust reads may sit on a list that skips the Rust checks. The lists come from the workflow itself."""
+
+    root = Path(__file__).parents[2]
+
+    @classmethod
+    def git(cls, *args):
+        return set(subprocess.check_output(["git", "-C", cls.root, "ls-files", "-z", *args], text=True).split("\0")) - {""}
+
+    def skipped(self):
+        """The files that alone skip the crate jobs, and those that alone skip the app job."""
+        yml = (self.root / ".github/workflows/ci.yml").read_text()
+        lists = {n: re.findall(r"':\([^']+'", re.search(rf"{n}=\((.*?)\)\n", yml, re.S).group(1)) for n in ("unrelated", "root_only")}
+        unrelated, root_only = ([spec.strip("'") for spec in lists[n]] for n in ("unrelated", "root_only"))
+        self.assertTrue(unrelated and root_only)
+        lock = (self.root / "apps/desktop-gpui/Cargo.lock").read_text()
+        optional = re.search(r"for crate in ([a-z -]+); do\n +if grep -Fxq", yml).group(1).split()
+        root_only += [f":(exclude)crates/{c}/src" for c in optional if f'name = "{c}"\n' not in lock]
+        every = self.git()
+        crates = every - self.git("--", ".", *unrelated, ":(exclude)apps/desktop-gpui") - self.git("apps/desktop-gpui/packaging/config")
+        return crates, every - self.git("--", ".", *unrelated, *root_only), lock
+
+    @staticmethod
+    def reads(file, text, crate):
+        """Every path a string in this file could name: from the file, from its crate and from the repo's root."""
+        text = re.sub(r'"\)\s*\.join\("', "/", text)
+        for literal in re.findall(r'"([^"\n{}]*[/.][^"\n{}]*)"', text):
+            for base in (os.path.dirname(file), crate, ""):
+                yield os.path.normpath(os.path.join(base, literal.lstrip("/")))
+
+    def found(self, files, skipped):
+        folders = {str(f) for path in skipped for f in Path(path).parents} - {"."}
+        kept = {str(f) for path in self.git() - skipped for f in Path(path).parents}
+        watched = skipped | (folders - kept)
+        out = set()
+        for file in files:
+            crate = next(str(p) for p in Path(file).parents if (self.root / p / "Cargo.toml").is_file())
+            out |= {(file, path) for path in self.reads(file, (self.root / file).read_text(), crate) if path in watched}
+        return out
+
+    def test_no_rust_file_reads_a_path_that_skips_its_job(self):
+        crates, app, lock = self.skipped()
+        rust = self.git("*.rs", "*Cargo.toml")
+        own = {f for f in rust if f.startswith("apps/desktop-gpui/")}
+        shared = {f for f in rust if f.startswith("crates/") and f'name = "{f.split("/")[1]}"\n' in lock}
+        self.assertTrue(own and shared)
+        self.assertEqual(self.found(rust - own, crates), set())
+        self.assertEqual(self.found(own | shared, app), set())
+
+    def test_a_new_read_of_a_skipped_path_is_caught(self):
+        for text in ('include_str!("../../../docs/api.md")', 'concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/guides/start.md")',
+                     'root.join("apps/takeaway-api/src/index.ts")', 'root.join("docs")\n.join("api.md")', 'dep = { path = "../../tools/repo-guard" }'):
+            with self.subTest(text=text):
+                crates, app, _ = self.skipped()
+                read = set(self.reads("crates/hooks/src/lib.rs", text, "crates/hooks"))
+                self.assertTrue(read & crates or read & {str(f) for p in crates for f in Path(p).parents})
+
+
 class ShallowBaseTests(unittest.TestCase):
     """The paths step fetches the base commit when the shallow checkout does not have it."""
 
