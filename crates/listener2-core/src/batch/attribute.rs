@@ -8,6 +8,7 @@ use speech_interface::batch::{Response, Word};
 use takeaway_audio_utils::Source;
 
 use super::BatchParams;
+use super::bleed::apply_suppression;
 use super::diarize::is_local_batch;
 use crate::batch::TARGET_SAMPLE_RATE;
 
@@ -31,6 +32,13 @@ const ECHO_BLOCK_FRAMES: usize = 30 * FRAMES_PER_SECOND;
 const SENTENCE_GAP_SECS: f64 = 1.0;
 /// A word this close behind the one before it was said in the same breath.
 const TRAILING_GAP_SECS: f64 = 0.3;
+/// The noise of a quiet room. Speech, however soft, has a tenth of a second louder than this.
+const ROOM_NOISE_DB: f64 = -55.0;
+/// A recording made at a low level is judged by its own speech: noise is this far below it.
+const NOISE_BELOW_SPEECH_DB: f64 = 15.0;
+const LOUDNESS_FRAMES: usize = FRAMES_PER_SECOND / 10;
+/// A provider's word times can be this far off.
+const WORD_SLACK_SECS: f64 = 0.25;
 const MIC_CHANNEL: i32 = 0;
 const SYSTEM_CHANNEL: i32 = 1;
 
@@ -67,7 +75,53 @@ pub(super) async fn attribute_mixed_channels(
     };
     let several_participants = listen_params.num_speakers.is_some_and(|count| count >= 2)
         || listen_params.min_speakers.is_some_and(|count| count >= 2);
+    drop_unspoken_words(response, &energy);
     attribute_words(response, &energy, several_participants);
+}
+
+/// Providers can write whole sentences into a silent stretch, in any language. A word is kept
+/// unless neither side made a sound near it.
+fn drop_unspoken_words(response: &mut Response, energy: &[Vec<f64>; 2]) {
+    let loudness: Vec<f64> = energy[0]
+        .chunks(LOUDNESS_FRAMES)
+        .zip(energy[1].chunks(LOUDNESS_FRAMES))
+        .map(|(mic, system)| {
+            let power =
+                |side: &[f64]| side.iter().sum::<f64>() / (side.len() * FRAME_SAMPLES) as f64;
+            power(mic).max(power(system))
+        })
+        .collect();
+    // The level the recording holds for a second in all, so a click doesn't count as speech.
+    let mut loudest = loudness.clone();
+    loudest.sort_by(|a, b| b.total_cmp(a));
+    let Some(speech) = loudest.get(FRAMES_PER_SECOND / LOUDNESS_FRAMES - 1) else {
+        return;
+    };
+    let power = |db: f64| 10f64.powf(db / 10.0);
+    let noise = power(ROOM_NOISE_DB).min(speech * power(-NOISE_BELOW_SPEECH_DB));
+    let blocks_per_second = (FRAMES_PER_SECOND / LOUDNESS_FRAMES) as f64;
+    for channel in &mut response.results.channels {
+        for alternative in &mut channel.alternatives {
+            let unspoken: Vec<bool> = alternative
+                .words
+                .iter()
+                .map(|word| {
+                    let from =
+                        ((word.start - WORD_SLACK_SECS).max(0.0) * blocks_per_second) as usize;
+                    let to = ((word.end + WORD_SLACK_SECS) * blocks_per_second).ceil() as usize;
+                    // A word past the end of the audio has nothing to be judged by.
+                    loudness
+                        .get(from..to.min(loudness.len()))
+                        .is_some_and(|near| !near.is_empty() && near.iter().all(|&it| it < noise))
+                })
+                .collect();
+            let count = unspoken.iter().filter(|&&it| it).count();
+            if count > 0 {
+                tracing::info!(words = count, "batch_unspoken_words_dropped");
+            }
+            apply_suppression(alternative, &unspoken);
+        }
+    }
 }
 
 /// Energy per 10 ms frame of the mic and system sides of a stereo recording.
@@ -419,6 +473,55 @@ mod tests {
         energy[0].extend([level(echo); 1200]);
         energy[1].extend([level(-28.0); 1200]);
         energy
+    }
+
+    fn texts(response: &Response) -> Vec<&str> {
+        response.results.channels[0].alternatives[0]
+            .words
+            .iter()
+            .map(|word| word.word.as_str())
+            .collect()
+    }
+
+    /// Ten seconds of a quiet room, then five of speech at `speech` dB on the mic.
+    fn silent_start(room: f64, speech: f64) -> [Vec<f64>; 2] {
+        let mut mic = vec![level(room); 1000];
+        mic.extend([level(speech); 500]);
+        [mic, vec![0.0; 1500]]
+    }
+
+    #[test]
+    fn words_nobody_said_in_a_silent_start_are_dropped() {
+        for room in [-60.0, -62.0, -67.0] {
+            let mut hosted = response(vec![
+                word("made", 2.0, 2.4),
+                word("up", 6.0, 6.3),
+                word("Real", 10.1, 10.4),
+                word("words", 10.5, 10.9),
+            ]);
+            drop_unspoken_words(&mut hosted, &silent_start(room, -31.0));
+            assert_eq!(texts(&hosted), ["Real", "words"], "{room} dB");
+            assert_eq!(
+                hosted.results.channels[0].alternatives[0].transcript,
+                "Real words"
+            );
+        }
+    }
+
+    #[test]
+    fn soft_speech_and_quiet_recordings_keep_their_words() {
+        // Someone far from the mic, under a loud speaker.
+        let mut soft = response(vec![word("softly", 2.0, 2.4), word("loud", 11.0, 11.4)]);
+        drop_unspoken_words(&mut soft, &silent_start(-50.0, -25.0));
+        assert_eq!(texts(&soft), ["softly", "loud"]);
+        // A whole recording made at a very low level.
+        let mut low = response(vec![word("low", 2.0, 2.4), word("level", 11.0, 11.4)]);
+        drop_unspoken_words(&mut low, &silent_start(-62.0, -58.0));
+        assert_eq!(texts(&low), ["low", "level"]);
+        // Only the other side of the call speaks.
+        let mut other = response(vec![word("theirs", 1.5, 1.9)]);
+        drop_unspoken_words(&mut other, &call(&[]));
+        assert_eq!(texts(&other), ["theirs"]);
     }
 
     fn said(text: &str, start: f64, speaker: usize) -> Word {
