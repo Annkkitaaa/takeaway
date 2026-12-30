@@ -15,18 +15,30 @@ fn struck() -> String {
     ]))
 }
 
-/// Typed key by key, as a person does. The editor reads the double tildes as strikethrough.
-fn two_tildes() -> String {
+/// Typed key by key, as a person does.
+fn typed(text: &str) -> String {
     let blank = json!({"type": "doc", "content": [{"type": "paragraph"}]}).to_string();
     let mut editor = EditorModel::new(Document::parse(blank.into()).unwrap());
-    for key in "~~20 people and ~~30".chars() {
+    for key in text.chars() {
         editor
             .type_text(editor.selection.range(), &key.to_string())
             .unwrap();
     }
-    let body = editor.document.serialize_for_save().unwrap().to_string();
+    editor.document.serialize_for_save().unwrap().to_string()
+}
+
+/// The editor reads the double tildes as strikethrough.
+fn two_tildes() -> String {
+    let body = typed("~~20 people and ~~30");
     assert!(body.contains("strike"), "{body}");
     body
+}
+
+#[test]
+fn a_single_tilde_stays_as_typed() {
+    let body = typed("~20 people and ~30");
+    assert!(body.contains("~20 people and ~30"), "{body}");
+    assert!(!body.contains("strike"), "{body}");
 }
 
 async fn write(fixture: &Fixture, session: &SessionId, body: &str) {

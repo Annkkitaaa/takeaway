@@ -1797,23 +1797,6 @@ fn markdown_input_rules_cover_blocks_tasks_inline_marks_and_undo_input_rule() {
 }
 
 #[test]
-fn two_tildes_strike_and_one_stays_as_typed() {
-    let mut editor = model("~~old~");
-    editor.type_text(7..7, "~").unwrap();
-    assert_eq!(
-        editor.document.root.value()["content"][0]["content"][0]["marks"][0]["type"],
-        "strike"
-    );
-
-    let mut editor = model("~20 people and ");
-    editor.type_text(16..16, "~").unwrap();
-    assert_eq!(
-        editor.document.root.value()["content"][0]["content"],
-        json!([{"type": "text", "text": "~20 people and ~"}])
-    );
-}
-
-#[test]
 fn select_all_navigation_and_partial_copy_normalize_structural_endpoints() {
     let mut editor = fixture(json!({"type":"doc","content":[
         {"type":"paragraph","content":[{"type":"text","text":"alpha"}]},
