@@ -59,6 +59,9 @@ jobs:
       - uses: ./.github/actions/pnpm_install
       - run: pnpm -F @takeaway/api typecheck
       - run: pnpm -F @takeaway/api test
+      - name: Repeat new and changed tests
+        if: github.event_name == 'pull_request'
+        run: python3 -I .github/scripts/repeat_new_tests.py api
 
   # Compare the full PR merge tree to its base, including both sides of renames.
   # Only skip known unrelated paths. Pushes, merge groups and unknown paths run both.
@@ -212,6 +215,7 @@ jobs:
       - run: |
           packages=$(python3 -I .github/scripts/portable_crates.py package)
           cargo test --config .github/ci-rust.toml --locked $packages
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then python3 -I .github/scripts/repeat_new_tests.py rust --config .github/ci-rust.toml --locked $packages; fi
           cargo clippy --config .github/ci-rust.toml --locked --all-targets --no-deps $packages -- -D warnings
 
   # The same portable crates on Windows, so a Windows regression shows before the app is ported.
@@ -292,9 +296,14 @@ jobs:
             ci-deps-v2-${{ github.job }}-xcode-${{ steps.xcode.outputs.version }}-rust-${{ hashFiles(env.TOOLCHAIN) }}-ci-rust-${{ hashFiles('.github/ci-rust.toml') }}-lock-
       # The crates in .github/ci-portable-crates.txt run in crates-portable on Linux. The app workspace has none.
       - name: Test
+        id: test
         run: |
           ex=$([ "${{ github.job }}" = crates-checks ] && python3 -I "$GITHUB_WORKSPACE/.github/scripts/portable_crates.py" exclude || true)
           cargo test --config "$GITHUB_WORKSPACE/.github/ci-rust.toml" --locked --workspace $ex
+          echo "ex=$ex" >> "$GITHUB_OUTPUT"
+      - name: Repeat new and changed tests
+        if: github.event_name == 'pull_request'
+        run: python3 -I "$GITHUB_WORKSPACE/.github/scripts/repeat_new_tests.py" rust --config "$GITHUB_WORKSPACE/.github/ci-rust.toml" --locked --workspace ${{ steps.test.outputs.ex }}
       # The Swift tests need no Rust build, so they needn't wait for Clippy.
       - parallel:
           - name: Clippy
