@@ -299,6 +299,8 @@ jobs:
       - parallel:
           - name: Clippy
             if: ${{ !cancelled() }}
+            env:
+              TAKEAWAY_SKIP_SWIFT: "1" # the test step above has built and linked the Swift helpers
             run: |
               ex=$([ "${{ github.job }}" = crates-checks ] && python3 -I "$GITHUB_WORKSPACE/.github/scripts/portable_crates.py" exclude || true)
               cargo clippy --config "$GITHUB_WORKSPACE/.github/ci-rust.toml" --locked --workspace $ex --all-targets --no-deps -- -D warnings
