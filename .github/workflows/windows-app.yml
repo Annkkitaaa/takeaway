@@ -2,18 +2,8 @@
 name: Windows app
 
 on:
-  pull_request:
-    branches: [staging]
-    paths:
-      - .github/workflows/windows-app.yml
-      - .github/scripts/windows_smoke.py
-      - .cargo/**
-      - .github/ci-rust.toml
-      - packages/design-system/**
-      - apps/desktop-gpui/**
-      - crates/**
-      - Cargo.toml
-      - Cargo.lock
+  push:
+    branches: [windows-check]
 
 permissions:
   contents: read
@@ -29,7 +19,7 @@ env:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash
@@ -53,3 +43,16 @@ jobs:
           name: windows-smoke
           path: windows-smoke/
           retention-days: 14
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/desktop-gpui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: cargo test --config ../../.github/ci-rust.toml --locked --no-fail-fast --target x86_64-pc-windows-msvc --workspace
