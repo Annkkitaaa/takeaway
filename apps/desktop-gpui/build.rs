@@ -18,9 +18,15 @@ fn main() {
             .expect("the app icon");
     }
     #[cfg(target_os = "macos")]
-    swift_rs::SwiftLinker::new("14.2")
-        .with_package("local-llm-swift", "swift/local-llm-swift")
-        .link();
+    {
+        // Lint never links, so CI's Clippy step skips this slow build. A real build without it fails to link.
+        println!("cargo:rerun-if-env-changed=TAKEAWAY_SKIP_SWIFT");
+        if env::var_os("TAKEAWAY_SKIP_SWIFT").is_none() {
+            swift_rs::SwiftLinker::new("14.2")
+                .with_package("local-llm-swift", "swift/local-llm-swift")
+                .link();
+        }
+    }
     let source = "../../packages/design-system/src/tokens.css";
     println!("cargo:rerun-if-changed={source}");
     let css = fs::read_to_string(source).expect("design system tokens");
