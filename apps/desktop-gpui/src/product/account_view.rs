@@ -718,9 +718,14 @@ impl ProductPane {
             "imports" => {
                 if self.imports.is_none() {
                     let runtime = self.context.runtime.clone();
-                    self.imports = Some(
-                        cx.new(|cx| super::local::imports_view::ImportsView::new(runtime, cx)),
+                    let view =
+                        cx.new(|cx| super::local::imports_view::ImportsView::new(runtime, cx));
+                    self.imports_subscription = Some(
+                        cx.subscribe(&view, |_, _, event: &crate::contracts::ProductEvent, cx| {
+                            cx.emit(event.clone())
+                        }),
                     );
+                    self.imports = Some(view);
                 }
                 div().children(self.imports.clone())
             }
