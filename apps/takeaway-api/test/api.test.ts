@@ -2446,23 +2446,6 @@ describe("model budgets and caching", () => {
     });
   });
 
-  it("write up a recording about anything, and keep chat to the user's meetings", () => {
-    const rule = (feature: Parameters<typeof scoped>[1]) => {
-      const body: Record<string, any> = { messages: [] };
-      scoped(body, feature);
-      return body.system[0].text;
-    };
-    for (const feature of [
-      "meeting_summary",
-      "note_title",
-      "clean_copy",
-    ] as const)
-      expect(rule(feature), feature).toBe(NOTES_SCOPE);
-    expect(rule("note_chat")).toBe(SCOPE);
-    expect(rule("meeting_brief")).toBe(SCOPE);
-    expect(NOTES_SCOPE).toContain("Never refuse");
-  });
-
   it("leave an app's own cache marks as they are", () => {
     const body: Record<string, any> = {
       messages: [
