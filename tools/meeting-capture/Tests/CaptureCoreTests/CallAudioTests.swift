@@ -313,6 +313,42 @@ final class CallAudioRecoveryTests: XCTestCase {
     XCTAssertTrue(try events().contains("call-audio-interrupted"))
   }
 
+  func testTheCallIsHeardBeforeTheMicrophoneSettles() async throws {
+    var order: [String] = []
+    try await startTracks(
+      callAudio: { order.append("call") },
+      microphone: {
+        order.append("microphone waits")
+        await Task.yield()
+        order.append("microphone ready")
+      })
+    XCTAssertEqual(order, ["call", "microphone waits", "microphone ready"])
+  }
+
+  func testATapThatComesBackQuietIsTriedAgainAndReportedOnlyOnceHeard() async throws {
+    let fake = FakeBackend()
+    fake.processes[0].isPlaying = true
+    let (audio, output) = try capture(fake)
+    audio.stallSeconds = 0.1
+    audio.start()
+    fake.deliver?(silence(), captureHostTime())
+    // The rebuilt tap and the one after it deliver nothing, so there is a fourth.
+    try await until { fake.opened.count == 4 }
+    XCTAssertEqual(
+      try events(), ["prepared", "call-audio-configured", "call-audio-interrupted"],
+      "the warning stays while no sound is back")
+    let beat = Task { @MainActor in
+      while !Task.isCancelled {
+        fake.deliver?(self.silence(), captureHostTime())
+        try? await Task.sleep(for: .milliseconds(20))
+      }
+    }
+    try await until { (try? self.events().last) == "call-audio-configured" }
+    beat.cancel()
+    audio.stop()
+    _ = try output.finish(reason: "user_stopped")
+  }
+
   // A tap gets no buffers while its app is silent. That is not a stall.
   func testASilentAppIsNotAStall() async throws {
     let fake = FakeBackend()
@@ -324,16 +360,19 @@ final class CallAudioRecoveryTests: XCTestCase {
     let reads = fake.processReads
     try await until { fake.processReads >= reads + 2 || fake.opened.count > 1 }
     XCTAssertEqual(fake.opened.count, 1)
-    // Nor is a tap that never heard anything since it opened, even with its app playing.
+    audio.stop()
+    _ = try output.finish(reason: "user_stopped")
+  }
+
+  // Nor is a recording that never heard the call, even with its app playing.
+  func testARecordingThatNeverHeardTheCallIsNotAStall() async throws {
+    let fake = FakeBackend()
     fake.processes[0].isPlaying = true
-    fake.changed?(.output)
-    try await until { fake.opened.count == 2 }
-    let quietReads = fake.processReads
-    // Two completed watchdog checks, with no buffer ever heard: neither may treat it as a stall.
-    let turns = audio.watchdogTurns
-    try await until { audio.watchdogTurns >= turns + 2 || fake.opened.count > 2 }
-    XCTAssertEqual(fake.processReads, quietReads)
-    XCTAssertEqual(fake.opened.count, 2)
+    let (audio, output) = try capture(fake)
+    audio.stallSeconds = 0.1
+    audio.start()
+    try await until { audio.watchdogTurns >= 3 || fake.opened.count > 1 }
+    XCTAssertEqual(fake.opened.count, 1)
     audio.stop()
     _ = try output.finish(reason: "user_stopped")
   }
