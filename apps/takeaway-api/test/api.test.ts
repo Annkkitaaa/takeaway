@@ -1710,7 +1710,7 @@ describe("generate", () => {
         waiting: true,
         // A title is one-shot: no cache marks, which would only pay the cache write.
         messages: [{ role: "user", content: "Summarise" }],
-        system: [{ type: "text", text: `${SCOPE}\n\nBe brief.` }],
+        system: [{ type: "text", text: expect.stringMatching(/Never refuse/) }],
         maxTokens: 64,
         tools: [{ name: "search_notes", input_schema: { type: "object" } }],
         toolChoice: { type: "auto" },
