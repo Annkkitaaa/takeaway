@@ -16,7 +16,6 @@ import worker, {
   limitReached,
   refusedResponse,
   spent,
-  NOTES_SCOPE,
   SCOPE,
   inviteEmails,
   ORPHAN_AGE_MS,
@@ -1711,7 +1710,7 @@ describe("generate", () => {
         waiting: true,
         // A title is one-shot: no cache marks, which would only pay the cache write.
         messages: [{ role: "user", content: "Summarise" }],
-        system: [{ type: "text", text: `${NOTES_SCOPE}\n\nBe brief.` }],
+        system: [{ type: "text", text: expect.stringMatching(/Never refuse.*\n\nBe brief\.$/) }],
         maxTokens: 64,
         tools: [{ name: "search_notes", input_schema: { type: "object" } }],
         toolChoice: { type: "auto" },
