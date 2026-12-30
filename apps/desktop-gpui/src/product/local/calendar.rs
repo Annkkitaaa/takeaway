@@ -583,6 +583,10 @@ impl CalendarService {
     /// rows stay so connecting again keeps each calendar's switch.
     pub async fn forget_google(&self, runtime: &RuntimeHandle) -> Result<()> {
         const GOOGLE: &str = "(provider='google' OR calendar_id IN (SELECT id FROM calendars WHERE provider='google'))";
+        // Set when a busy reader stopped the log from being emptied.
+        static LEFT_IN_LOG: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        use std::sync::atomic::Ordering::Relaxed;
         let mut statements = Vec::new();
         for (setting, key, column) in [
             ("ignored_events", "$.tracking_id", "tracking_id_event"),
@@ -607,11 +611,31 @@ impl CalendarService {
         });
         runtime
             .submit(move |services| async move {
+                let cached = services
+                    .executor
+                    .execute(
+                        format!("SELECT 1 FROM events WHERE {GOOGLE} LIMIT 1"),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)?;
                 services
                     .executor
                     .execute_transaction(statements)
                     .await
                     .map_err(failure)?;
+                // Empties the log only after events were removed: this runs at every sync
+                // without Google, and truncating waits for readers.
+                if !cached.is_empty() || LEFT_IN_LOG.load(Relaxed) {
+                    let done = services
+                        .executor
+                        .execute("PRAGMA wal_checkpoint(TRUNCATE)".into(), vec![])
+                        .await;
+                    let emptied = done.is_ok_and(|rows| {
+                        rows.first().and_then(|row| row["busy"].as_i64()) == Some(0)
+                    });
+                    LEFT_IN_LOG.store(!emptied, Relaxed);
+                }
                 Ok(())
             })?
             .receive()
@@ -1000,10 +1024,20 @@ mod tests {
             .receive()
             .await
             .unwrap();
+        let on_disk = || {
+            ["test.sqlite", "test.sqlite-wal"].iter().any(|name| {
+                let bytes = std::fs::read(root.path().join(name)).unwrap_or_default();
+                bytes
+                    .windows(16)
+                    .any(|window| window == b"Old Google event")
+            })
+        };
+        assert!(on_disk());
         CalendarService::new()
             .forget_google(&runtime)
             .await
             .unwrap();
+        assert!(!on_disk(), "the event is still on disk");
         let read = |sql: &'static str| {
             let reply = runtime
                 .submit(move |services| async move {

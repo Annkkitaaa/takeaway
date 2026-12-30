@@ -183,17 +183,6 @@ impl TranscriptStore {
             .submit(move |services| async move { load(&services, id).await })
     }
 
-    /// One past the highest far-side speaker number saved in any of the meeting's transcripts.
-    pub fn next_speaker(&self, session: SessionId) -> Result<Reply<usize>> {
-        self.0.submit(move |services| async move {
-            let rows = services.executor.execute(
-                "SELECT COALESCE(MAX(json_extract(json_extract(j.value, '$.value'), '$.speaker_index')) + 1, 0) AS next FROM transcripts t, json_each(t.speaker_hints_json) j WHERE t.session_id = ? AND t.deleted_at IS NULL AND json_valid(j.value) AND json_extract(j.value, '$.type') = 'provider_speaker_index' AND json_valid(json_extract(j.value, '$.value')) AND json_extract(json_extract(j.value, '$.value'), '$.channel') = 1".into(),
-                vec![json!(session)],
-            ).await.map_err(failure)?;
-            Ok(rows.first().and_then(|row| row["next"].as_u64()).unwrap_or(0) as usize)
-        })
-    }
-
     pub fn journal(
         &self,
         id: Arc<str>,

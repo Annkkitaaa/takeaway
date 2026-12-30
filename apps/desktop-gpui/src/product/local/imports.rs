@@ -28,6 +28,8 @@ impl Provider {
     pub fn icon(&self) -> Option<&'static str> {
         match self.id {
             "google-meet" => Some("product/GoogleMeet.png"),
+            "granola" => Some("product/brands/granola.png"),
+            "circleback" => Some("product/brands/circleback.png"),
             _ => None,
         }
     }
@@ -55,6 +57,8 @@ pub const PROVIDERS: &[Provider] = &[
         always: true,
         ..provider("google-meet", "Google Meet", &["Google Meet"], &[])
     },
+    provider("granola", "Granola", &[], &[]),
+    provider("circleback", "Circleback", &[], &[]),
     provider(
         "zoom",
         "Zoom",
@@ -205,14 +209,14 @@ pub struct TextFile {
     pub content: String,
 }
 
-/// The latest runs, newest first.
+/// Each provider's latest run, newest first.
 pub async fn history(runtime: &RuntimeHandle) -> Result<Vec<ImportRun>> {
     let rows = runtime
         .read(CancellationToken::new(), |services| async move {
             services
                 .executor
                 .execute(
-                    "SELECT source_root, imported_count, matched_count, conflict_count, error_count, discovered_count FROM migration_import_runs WHERE source_root LIKE 'meeting-import:%' ORDER BY started_at DESC LIMIT 20".into(),
+                    "SELECT source_root, imported_count, matched_count, conflict_count, error_count, discovered_count, MAX(started_at) AS latest FROM migration_import_runs WHERE source_root LIKE 'meeting-import:%' GROUP BY source_root ORDER BY latest DESC".into(),
                     vec![],
                 )
                 .await
@@ -237,6 +241,40 @@ pub async fn history(runtime: &RuntimeHandle) -> Result<Vec<ImportRun>> {
             },
         })
         .collect())
+}
+
+/// What the last import's meetings hold beyond their count.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ImportStats {
+    pub transcripts: i64,
+    pub first_year: Option<i32>,
+}
+
+/// Transcripts and earliest meeting year among the meetings imported from `provider`.
+pub async fn imported_stats(runtime: &RuntimeHandle, provider: &str) -> Result<ImportStats> {
+    let provider = provider.to_owned();
+    let rows = runtime
+        .read(CancellationToken::new(), move |services| async move {
+            services
+                .executor
+                .execute(
+                    "SELECT (SELECT COUNT(*) FROM transcripts t JOIN sessions s ON s.id = t.session_id WHERE s.external_provider = ? AND s.deleted_at IS NULL AND t.deleted_at IS NULL) AS transcripts, (SELECT MIN(CAST(substr(s.started_at, 1, 4) AS INTEGER)) FROM sessions s WHERE s.external_provider = ? AND s.deleted_at IS NULL AND s.started_at GLOB '????-??-??*') AS first_year".into(),
+                    vec![json!(provider), json!(provider)],
+                )
+                .await
+                .map_err(failure)
+        })?
+        .receive()
+        .await?;
+    Ok(rows
+        .first()
+        .map(|row| ImportStats {
+            transcripts: row["transcripts"].as_i64().unwrap_or(0),
+            first_year: row["first_year"]
+                .as_i64()
+                .and_then(|year| i32::try_from(year).ok()),
+        })
+        .unwrap_or_default())
 }
 
 /// Reads export files with the same limits as the generic file import.
@@ -360,10 +398,7 @@ async fn import_file(
         let identity = external
             .clone()
             .unwrap_or_else(|| format!("{}#{index}", file.path));
-        let id = format!(
-            "meeting-import:{}",
-            sha256(&format!("{provider}:{identity}"))
-        );
+        let id = session_id(provider, &identity);
         rebind(meeting, &id, provider, external.as_deref().unwrap_or(""));
         targets.push(id);
     }
@@ -517,6 +552,32 @@ async fn prior_import(
         .and_then(|row| row["discovered_count"].as_i64()))
 }
 
+fn session_id(provider: &str, identity: &str) -> String {
+    format!(
+        "meeting-import:{}",
+        sha256(&format!("{provider}:{identity}"))
+    )
+}
+
+/// Which of the provider's own meeting ids were imported before.
+pub async fn already_here(
+    runtime: &RuntimeHandle,
+    provider: &str,
+    external: &[String],
+) -> Result<std::collections::HashSet<String>> {
+    let mut here = std::collections::HashSet::new();
+    for ids in external.chunks(500) {
+        let targets = ids.iter().map(|id| session_id(provider, id)).collect();
+        let existing = existing_ids(runtime, targets).await?;
+        here.extend(
+            ids.iter()
+                .filter(|id| existing.contains(&session_id(provider, id)))
+                .cloned(),
+        );
+    }
+    Ok(here)
+}
+
 async fn existing_ids(
     runtime: &RuntimeHandle,
     ids: Vec<String>,
@@ -649,7 +710,23 @@ mod tests {
             assert_eq!(same.imported, 0);
             assert_eq!((edited.imported, edited.conflicts), (0, 1));
             assert_eq!(known_ids(&runtime, "other").await.unwrap(), ["m1"]);
-            assert_eq!(history(&runtime).await.unwrap().len(), 3);
+            // The page shows each provider's newest run, however many came before it.
+            run(
+                &runtime,
+                "zoom",
+                vec![file(r#"{"id":"z1","title":"Call","notes":"c"}"#)],
+            )
+            .await
+            .unwrap();
+            let runs = history(&runtime).await.unwrap();
+            let shown = runs
+                .iter()
+                .map(|run| {
+                    let result = &run.result;
+                    (run.provider_id.as_str(), result.imported, result.conflicts)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(shown, [("zoom", 1, 0), ("other", 0, 1)]);
             runtime.shutdown().await.unwrap();
         });
     }

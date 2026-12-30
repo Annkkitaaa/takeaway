@@ -96,6 +96,31 @@ fn system_apple_access() -> AppleAccess {
     }
 }
 
+/// Takes Apple's calendars and their events out of the library.
+pub(crate) fn disconnect_apple_calendars(
+    runtime: &RuntimeHandle,
+) -> Result<desktop_runtime::Reply<()>> {
+    runtime.submit(|services| async move {
+            services
+                .executor
+                .execute_transaction(vec![
+                    takeaway_db_execute::TransactionStatement {
+                        sql: "UPDATE events SET deleted_at=strftime('%Y-%m-%dT%H:%M:%SZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE calendar_id IN (SELECT id FROM calendars WHERE provider='apple') AND deleted_at IS NULL".into(),
+                        params: vec![],
+                        expected_rows_affected: None,
+                    },
+                    takeaway_db_execute::TransactionStatement {
+                        sql: "UPDATE calendars SET enabled=0,deleted_at=strftime('%Y-%m-%dT%H:%M:%SZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE provider='apple' AND deleted_at IS NULL".into(),
+                        params: vec![],
+                        expected_rows_affected: None,
+                    },
+                ])
+                .await
+                .map_err(failure)?;
+            Ok(())
+        })
+}
+
 impl CalendarAccounts for HostCalendarAccounts {
     fn apple_access(&self) -> AppleAccess {
         if self.apple_disconnected.load(Ordering::Acquire) {
@@ -130,25 +155,7 @@ impl CalendarAccounts for HostCalendarAccounts {
         self.local
             .calendar
             .set_sync_issue(CalendarProviderType::Apple, "apple", None);
-        let job = self.runtime.submit(|services| async move {
-            services
-                .executor
-                .execute_transaction(vec![
-                    takeaway_db_execute::TransactionStatement {
-                        sql: "UPDATE events SET deleted_at=strftime('%Y-%m-%dT%H:%M:%SZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE calendar_id IN (SELECT id FROM calendars WHERE provider='apple') AND deleted_at IS NULL".into(),
-                        params: vec![],
-                        expected_rows_affected: None,
-                    },
-                    takeaway_db_execute::TransactionStatement {
-                        sql: "UPDATE calendars SET enabled=0,deleted_at=strftime('%Y-%m-%dT%H:%M:%SZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE provider='apple' AND deleted_at IS NULL".into(),
-                        params: vec![],
-                        expected_rows_affected: None,
-                    },
-                ])
-                .await
-                .map_err(failure)?;
-            Ok(())
-        });
+        let job = disconnect_apple_calendars(&self.runtime);
         Box::pin(async move { job?.receive().await })
     }
 

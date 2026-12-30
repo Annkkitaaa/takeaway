@@ -332,6 +332,24 @@ async fn save_terms(runtime: &RuntimeHandle, terms: Vec<String>) -> Result<Vec<S
     Ok(added)
 }
 
+/// The Markdown to correct, or nothing for a summary with a struck-out word: saving it back through
+/// Markdown can lose a struck-out link or mix up its marks.
+fn correctable(body: &str, format: &str) -> String {
+    if serde_json::from_str(body).is_ok_and(|body| has_strike(&body)) {
+        return String::new();
+    }
+    markdown(body, format).unwrap_or_default()
+}
+
+fn has_strike(node: &Value) -> bool {
+    let has = |key: &str, test: fn(&Value) -> bool| {
+        node[key]
+            .as_array()
+            .is_some_and(|items| items.iter().any(test))
+    };
+    has("marks", |mark| mark["type"] == "strike") || has("content", has_strike)
+}
+
 pub(crate) fn declined(mut value: Value) -> Value {
     value["status"] = json!("declined");
     value["message"] = json!("Declined by user. Nothing was changed.");
@@ -422,8 +440,7 @@ where
             {
                 continue;
             }
-            let current =
-                markdown(&text(row, "body"), &text(row, "body_format")).unwrap_or_default();
+            let current = correctable(&text(row, "body"), &text(row, "body_format"));
             let (replaced, count) = replace_exact(&current, &old, &new);
             if count == 0 {
                 continue;
@@ -949,6 +966,80 @@ mod tests {
                 .unwrap();
             assert_eq!(moved["status"], "moved");
             assert!(body("nb").await.contains("b2") && body("nb").await.contains("a1"));
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn a_correction_leaves_a_summary_with_a_struck_out_word_as_it_is() {
+        use desktop_runtime::Profile;
+        futures::executor::block_on(async {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(Profile {
+                database: directory.path().join("correction.sqlite"),
+            })
+            .unwrap();
+            ready.receive().await.unwrap();
+            let body = |words: Value| {
+                json!({"type": "doc", "content": [{"type": "paragraph", "content": words}]})
+                    .to_string()
+            };
+            let struck = body(json!([
+                {"type": "text", "text": "Ana owns "},
+                {"type": "text", "text": "the plan", "marks": [
+                    {"type": "strike"},
+                    {"type": "link", "attrs": {"href": "https://example.com/plan"}},
+                ]},
+            ]));
+            let plain = body(json!([{"type": "text", "text": "Ana owns the plan"}]));
+            for (sql, params) in [
+                (
+                    "INSERT INTO sessions (id, title) VALUES ('m', 'Launch')",
+                    vec![],
+                ),
+                (
+                    "INSERT INTO session_documents (id, session_id, kind, body_format, body) VALUES ('struck','m','summary','prosemirror_json',?1),('plain','m','summary','prosemirror_json',?2)",
+                    vec![json!(struck), json!(plain)],
+                ),
+            ] {
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), params)
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap();
+            }
+            let request = Request {
+                explicit_session: true,
+                session: Some("m".into()),
+                target: "summary".into(),
+                summary: None,
+                active_summary: None,
+                old_text: "Ana".into(),
+                new_text: "Anna".into(),
+                dictionary_terms: vec![],
+            };
+            let result = apply(&runtime, request, |_, _, _, _| async { Ok(true) })
+                .await
+                .unwrap();
+            let stored = rows(
+                &runtime,
+                "SELECT id, body FROM session_documents WHERE session_id = 'm' ORDER BY id DESC",
+                vec![],
+            )
+            .await
+            .unwrap();
+            assert_eq!(text(&stored[0], "body"), struck, "{result}");
+            assert!(
+                text(&stored[1], "body").contains("Anna owns the plan"),
+                "{result}"
+            );
             runtime.shutdown().await.unwrap();
         });
     }

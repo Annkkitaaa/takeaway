@@ -136,6 +136,13 @@ final class CallAudio {
   private var pending = false
   private var watchdog: Task<Void, Never>?
   private let heard = HeardClock()
+  /// A tap of this recording has delivered, so one that stays quiet later has lost its sound.
+  private var everHeard = false
+  /// Taps in a row that opened and delivered nothing.
+  private var quietOpens = 0
+  private var openedAt = 0.0
+  /// A stall is reported as over only when sound is back, so Takeaway's warning stays until then.
+  private var awaitingSound = false
   /// The quiet time after which a tap that had sound, while its processes still play, counts as
   /// stalled and is rebuilt.
   var stallSeconds = 3.0
@@ -160,16 +167,24 @@ final class CallAudio {
     watchdog = Task { @MainActor [weak self] in
       while let self, !self.stopped {
         try? await Task.sleep(for: .milliseconds(500))
-        // Only a tap that delivered since it opened: one that never did is silent, not stalled,
-        // and rebuilding it again would change nothing.
-        if let plan = self.plan, !self.rebuilding, let last = self.heard.last,
-          captureHostTime() - last > self.stallSeconds,
-          expectsAudio(plan, processes: self.backend.processes())
-        {
-          self.changed(.stalled)
-        }
+        self.checkProgress()
         self.watchdogTurns += 1
       }
+    }
+  }
+
+  private func checkProgress() {
+    guard let plan, !rebuilding else { return }
+    if awaitingSound, heard.last != nil { reportConfigured(plan) }
+    // A recording that never heard the call is silent, not stalled. One that did tries again,
+    // less often each time a new tap stays quiet too.
+    guard let last = heard.last ?? (everHeard ? openedAt : nil),
+      captureHostTime() - last > stallSeconds * Double(1 << min(quietOpens, 3))
+    else { return }
+    if expectsAudio(plan, processes: backend.processes()) {
+      changed(.stalled)
+    } else if awaitingSound {
+      reportConfigured(plan)
     }
   }
 
@@ -197,7 +212,8 @@ final class CallAudio {
     }
     rebuilding = true
     defer { rebuilding = false }
-    if let reason { output.callAudioInterrupted(reason: reason.rawValue) }
+    if let reason, !awaitingSound { output.callAudioInterrupted(reason: reason.rawValue) }
+    if reason == .stalled { awaitingSound = true }
     var reported = reason == nil
     repeat {
       pending = false
@@ -225,16 +241,24 @@ final class CallAudio {
           output.appendRemote(buffer, hostTime: hostTime)
         },
         { [weak self] in self?.changed(.format) })
+      quietOpens = heard.last == nil && everHeard ? quietOpens + 1 : 0
+      everHeard = everHeard || heard.last != nil
       plan = next
+      openedAt = captureHostTime()
       heard.reset()
-      output.callAudioConfigured(
-        scope: scope == .system ? "system" : "application", processes: next.processes.count,
-        route: OutputRoute.current())
+      if !awaitingSound { reportConfigured(next) }
       return true
     } catch {
       if report { output.callAudioUnavailable(error) }
       return false
     }
+  }
+
+  private func reportConfigured(_ plan: TapPlan) {
+    awaitingSound = false
+    output.callAudioConfigured(
+      scope: scope == .system ? "system" : "application", processes: plan.processes.count,
+      route: OutputRoute.current())
   }
 
   private func closeTap() {

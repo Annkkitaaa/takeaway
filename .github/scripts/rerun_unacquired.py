@@ -1,7 +1,7 @@
 """Restart a CI run only when GitHub never gave its jobs a runner.
 
 Mac runners are in short supply: a queued job that finds none for 15 minutes is cancelled with no runner and no steps.
-That says nothing about the code, so the unsuccessful jobs may be run again, at most twice. A job that ran and failed
+That says nothing about the code, so the unsuccessful jobs may be run again, at most five times. A job that ran and failed
 is never restarted, and a run that a newer push replaced is left alone. A summary job that ran and failed only
 repeats the Mac jobs' failure, so it does not keep a run from restarting.
 """
@@ -11,7 +11,7 @@ import os
 import subprocess
 from datetime import datetime
 
-MAX_RESTARTS = 2
+MAX_RESTARTS = 5
 # GitHub gives up on an unacquired job after 15 minutes; a job cancelled sooner was cancelled by someone or by a newer push.
 MIN_WAIT_SECONDS = 14 * 60
 # The rollup jobs run on Linux and fail when a Mac job found no runner, so their own failure says nothing about the code.

@@ -581,15 +581,7 @@ impl WorkspaceView {
                 finalize(&self.runtime, id.clone(), !capture_active)
             })
             .collect::<Vec<_>>();
-        cx.spawn(async move |_, _| {
-            for reply in finalized {
-                // A leftover folder is only logged.
-                if let Err(error) = async { reply?.receive().await }.await {
-                    tracing::warn!(%error, "deleted note folder was not removed");
-                }
-            }
-        })
-        .detach();
+        purge::settle(finalized, &self.runtime, cx);
     }
 
     /// Quitting ends every undo window so no deleted note keeps its folder.

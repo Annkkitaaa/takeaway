@@ -565,4 +565,4 @@ export {
   transcribeWait,
 } from "./soniox";
 export { limitReached, refusedResponse, spent } from "./metering";
-export { SCOPE, outputBudget, scoped } from "./llm";
+export { NOTES_SCOPE, SCOPE, outputBudget, scoped } from "./llm";

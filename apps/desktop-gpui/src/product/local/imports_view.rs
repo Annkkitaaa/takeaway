@@ -10,9 +10,8 @@ use gpui::{
 
 use super::imports::{self, ImportResult, ImportRun, Provider};
 use crate::i18n;
-use crate::ui::a11y::Accessible;
 use crate::{
-    product::controls::{self, icon},
+    product::controls::icon,
     ui::theme::{MEDIUM, Theme, radius, theme},
 };
 
@@ -23,18 +22,24 @@ enum Detection {
 }
 
 #[derive(Default)]
-struct Row {
+pub(super) struct Row {
     open: bool,
-    importing: bool,
+    pub(super) importing: bool,
     result: Option<ImportResult>,
     error: Option<String>,
 }
 
 pub struct ImportsView {
-    runtime: RuntimeHandle,
+    pub(super) runtime: RuntimeHandle,
     detection: Detection,
     history: Vec<ImportRun>,
     rows: HashMap<&'static str, Row>,
+    pub(super) stage: super::bring_view::Stage,
+    pub(super) return_stage: super::bring_view::Stage,
+    pub(super) import_error: Option<String>,
+    pub(super) moving_source: &'static str,
+    pub(super) cancel: Option<desktop_runtime::CancellationToken>,
+    pub(super) focus: super::bring_view::BringFocus,
 }
 
 impl ImportsView {
@@ -44,10 +49,36 @@ impl ImportsView {
             detection: Detection::Loading,
             history: Vec::new(),
             rows: HashMap::new(),
+            stage: super::bring_view::Stage::Choose,
+            return_stage: super::bring_view::Stage::Choose,
+            import_error: None,
+            moving_source: "granola",
+            cancel: None,
+            focus: super::bring_view::BringFocus::new(cx),
         };
         this.detect(cx);
         this.load_history(cx);
         this
+    }
+
+    #[cfg(test)]
+    pub(super) fn preview(
+        runtime: RuntimeHandle,
+        stage: super::bring_view::Stage,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            runtime,
+            detection: Detection::Ready(Vec::new()),
+            history: Vec::new(),
+            rows: HashMap::new(),
+            return_stage: super::bring_view::Stage::Choose,
+            stage,
+            import_error: None,
+            moving_source: "granola",
+            cancel: None,
+            focus: super::bring_view::BringFocus::new(cx),
+        }
     }
 
     fn detect(&mut self, cx: &mut Context<Self>) {
@@ -79,12 +110,12 @@ impl ImportsView {
         .detach();
     }
 
-    fn row(&mut self, provider: &'static Provider) -> &mut Row {
+    pub(super) fn row(&mut self, provider: &'static Provider) -> &mut Row {
         self.rows.entry(provider.id).or_default()
     }
 
-    fn choose_files(&mut self, provider: &'static Provider, cx: &mut Context<Self>) {
-        if self.rows.values().any(|row| row.importing) {
+    pub(super) fn choose_files(&mut self, provider: &'static Provider, cx: &mut Context<Self>) {
+        if self.importing() {
             return;
         }
         let title = i18n::tf("Choose {0} export files", &[("0", provider.name)], cx).to_string();
@@ -115,6 +146,10 @@ impl ImportsView {
         let row = self.row(provider);
         row.importing = true;
         row.error = None;
+        let carded = super::bring_view::has_card(provider);
+        if carded {
+            self.leave_for(provider, super::bring_view::Stage::MOVING);
+        }
         let runtime = self.runtime.clone();
         let read = cx
             .background_executor()
@@ -124,12 +159,19 @@ impl ImportsView {
                 Ok(files) => imports::run(&runtime, provider.id, files).await,
                 Err(error) => Err(error),
             };
+            let stats = imports::imported_stats(&runtime, provider.id)
+                .await
+                .unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
-                let row = this.row(provider);
-                row.importing = false;
-                match result {
-                    Ok(result) => row.result = Some(result),
-                    Err(error) => row.error = Some(error.to_string()),
+                this.row(provider).importing = false;
+                if carded {
+                    this.arrive(provider, result, stats);
+                } else {
+                    let row = this.row(provider);
+                    match result {
+                        Ok(result) => row.result = Some(result),
+                        Err(error) => row.error = Some(error.to_string()),
+                    }
                 }
                 this.load_history(cx);
                 cx.notify();
@@ -137,6 +179,11 @@ impl ImportsView {
         })
         .detach();
         cx.notify();
+    }
+
+    /// An import is running, so the page keeps its place while the person is elsewhere.
+    pub(crate) fn importing(&self) -> bool {
+        self.rows.values().any(|row| row.importing)
     }
 
     fn toggle(&mut self, provider: &'static Provider, cx: &mut Context<Self>) {
@@ -371,42 +418,16 @@ impl ImportsView {
     }
 }
 
-impl Render for ImportsView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = theme(window);
-        let ghost_hover = colors.accent;
-        let documentation = i18n::t_resolved("Documentation", cx);
-        let title = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_4()
-            .child(controls::page_title(i18n::t("Imports", cx)))
-            .child(
-                div()
-                    .id("imports-documentation")
-                    .a11y_button(documentation.text)
-                    .a11y_language(documentation.locale)
-                    .h(px(28.))
-                    .px_3()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .rounded(radius::CONTROL)
-                    .text_xs()
-                    .font_weight(MEDIUM)
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(ghost_hover))
-                    .on_click(|_, _, cx| cx.open_url(crate::platform::package::DOCS_URL))
-                    .child(documentation.text)
-                    .child(icon("product/ExternalLinkIcon.svg", 14., colors.foreground)),
-            );
-        let providers = match &self.detection {
+impl ImportsView {
+    pub(super) fn files_body(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
+        let providers: Vec<&'static Provider> = match &self.detection {
             Detection::Ready(providers) => providers.clone(),
             _ => Vec::new(),
         };
+        let providers = super::bring_view::files_providers(providers);
         let settled = matches!(self.detection, Detection::Ready(_));
-        let screen = div()
+        div()
+            .w_full()
             .flex()
             .flex_col()
             .gap_4()
@@ -451,10 +472,16 @@ impl Render for ImportsView {
                             )
                         })
                         .children(providers.iter().enumerate().map(|(index, provider)| {
-                            self.provider_row(provider, index == 0, &colors, cx)
+                            self.provider_row(provider, index == 0, colors, cx)
                         })),
                 )
-            });
-        div().flex().flex_col().gap_8().child(title).child(screen)
+            })
+    }
+}
+
+impl Render for ImportsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = theme(window);
+        super::bring_view::render(self, &colors, window, cx)
     }
 }
