@@ -506,8 +506,9 @@ class ProductionTagTests(unittest.TestCase):
 class CleanTests(unittest.TestCase):
     repo = Path("/repo")
 
-    def package(self, name, where):
-        return {"name": name, "manifest_path": f"{where}/{name}/Cargo.toml"}
+    def package(self, name, where, *tests):
+        targets = [{"name": name, "kind": ["lib"]}, *({"name": test, "kind": ["test"]} for test in tests)]
+        return {"name": name, "manifest_path": f"{where}/{name}/Cargo.toml", "targets": targets}
 
     def test_names_only_the_repo_owned_packages(self):
         meta = {"packages": [self.package("data", "/repo/crates"), self.package("serde", "/home/.cargo/registry")]}
@@ -515,6 +516,11 @@ class CleanTests(unittest.TestCase):
 
     def test_a_name_shared_with_a_dependency_is_refused(self):
         meta = {"packages": [self.package("data", "/repo/crates"), self.package("data", "/home/.cargo/registry")]}
+        with self.assertRaises(SystemExit):
+            clean_app_path_deps.own_package_names(meta, self.repo)
+
+    def test_a_test_named_like_a_dependency_is_refused(self):
+        meta = {"packages": [self.package("data", "/repo/crates", "image"), self.package("image", "/home/.cargo/registry")]}
         with self.assertRaises(SystemExit):
             clean_app_path_deps.own_package_names(meta, self.repo)
 
