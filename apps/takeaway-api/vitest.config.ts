@@ -181,7 +181,7 @@ export default {
 export default defineConfig({
   // A transcript read that fails is tried three times over three seconds.
   // Room for the ledger queue on a loaded machine (the tests wait up to 20 s for it).
-  test: { testTimeout: 40_000 },
+  test: { testTimeout: 40_000, setupFiles: ["./test/setup.ts"] },
   plugins: [
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
