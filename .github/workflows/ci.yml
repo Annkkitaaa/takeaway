@@ -215,8 +215,8 @@ jobs:
       - run: |
           packages=$(python3 -I .github/scripts/portable_crates.py package)
           cargo test --config .github/ci-rust.toml --locked $packages
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then python3 -I .github/scripts/repeat_new_tests.py rust --config .github/ci-rust.toml --locked $packages; fi
           cargo clippy --config .github/ci-rust.toml --locked --all-targets --no-deps $packages -- -D warnings
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then python3 -I .github/scripts/repeat_new_tests.py rust --config .github/ci-rust.toml --locked $packages; fi
 
   # The same portable crates on Windows, so a Windows regression shows before the app is ported.
   crates-windows:
