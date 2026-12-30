@@ -472,9 +472,11 @@ class SkipListTests(unittest.TestCase):
     @staticmethod
     def reads(file, text, crate):
         """Every path a string in this file could name: from the file, from its crate and from the repo's root."""
+        text = re.sub(r"(?m)^\s*//.*$", "", text).replace("{}", "")
         text = re.sub(r'"\)\s*\.join\("', "/", text)
-        for literal in re.findall(r'"([^"\n{}]*[/.][^"\n{}]*)"', text):
-            for base in (os.path.dirname(file), crate, ""):
+        for literal in re.findall(r'"([^"\n]*[/.][^"\n]*)"', text):
+            # A bare name such as README.md is nearly always a file in a test's own folder, not the repo's.
+            for base in (os.path.dirname(file), crate, "") if "/" in literal else (os.path.dirname(file), crate):
                 yield os.path.normpath(os.path.join(base, literal.lstrip("/")))
 
     def found(self, files, skipped):
@@ -495,14 +497,25 @@ class SkipListTests(unittest.TestCase):
         self.assertTrue(own and shared)
         self.assertEqual(self.found(rust - own, crates), set())
         self.assertEqual(self.found(own | shared, app), set())
+        # The docs-only list skips both jobs, so no file Rust reads may be on it either.
+        docs = {path for path in self.git("*.md", "*.mdx") if DocsOnlyTests.docs_only([path])}
+        self.assertTrue(docs)
+        self.assertEqual(self.found(rust, docs), set())
 
     def test_a_new_read_of_a_skipped_path_is_caught(self):
         for text in ('include_str!("../../../docs/api.md")', 'concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/guides/start.md")',
-                     'root.join("apps/takeaway-api/src/index.ts")', 'root.join("docs")\n.join("api.md")', 'dep = { path = "../../tools/repo-guard" }'):
+                     'root.join("apps/takeaway-api/src/index.ts")', 'root.join("docs")\n.join("api.md")',
+                     'format!("{}/../../docs/api.md", root)', 'dep = { path = "../../tools/repo-guard" }'):
             with self.subTest(text=text):
                 crates, app, _ = self.skipped()
                 read = set(self.reads("crates/hooks/src/lib.rs", text, "crates/hooks"))
                 self.assertTrue(read & crates or read & {str(f) for p in crates for f in Path(p).parents})
+
+    def test_a_comment_or_a_bare_name_is_no_read(self):
+        crates, _, _ = self.skipped()
+        for text in ('    // see "docs/api.md"', 'folder.join("README.md")'):
+            with self.subTest(text=text):
+                self.assertFalse(set(self.reads("crates/hooks/src/lib.rs", text, "crates/hooks")) & crates)
 
 
 class ShallowBaseTests(unittest.TestCase):
