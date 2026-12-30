@@ -15,11 +15,11 @@ fn struck() -> String {
     ]))
 }
 
-/// Typed key by key, as a person does. The editor reads the two tildes as strikethrough.
+/// Typed key by key, as a person does. The editor reads the double tildes as strikethrough.
 fn two_tildes() -> String {
     let blank = json!({"type": "doc", "content": [{"type": "paragraph"}]}).to_string();
     let mut editor = EditorModel::new(Document::parse(blank.into()).unwrap());
-    for key in "~20 people and ~30".chars() {
+    for key in "~~20 people and ~~30".chars() {
         editor
             .type_text(editor.selection.range(), &key.to_string())
             .unwrap();
