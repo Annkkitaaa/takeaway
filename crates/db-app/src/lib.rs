@@ -99,6 +99,10 @@ pub const APP_MIGRATION_STEPS: &[takeaway_db_migrate::MigrationStep] = &[
         id: "20261224000000_permanent_deletes",
         sql: include_str!("../migrations/20261224000000_permanent_deletes.sql"),
     },
+    takeaway_db_migrate::MigrationStep {
+        id: "20261224000100_event_tracking_index",
+        sql: include_str!("../migrations/20261224000100_event_tracking_index.sql"),
+    },
 ];
 
 pub fn schema() -> takeaway_db_migrate::DbSchema {

@@ -21,7 +21,7 @@ pub(super) fn sha256_hex(text: &str) -> String {
 }
 
 /// The PKCE pair: a random verifier and its SHA-256 challenge, both base64url.
-pub(super) fn pkce() -> (String, String) {
+pub(crate) fn pkce() -> (String, String) {
     let mut bytes = [0u8; 32];
     bytes[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
     bytes[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());

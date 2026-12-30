@@ -264,7 +264,7 @@ fn mark_bleed_words(mic_refs: &[(usize, &Word)], remote_refs: &[&Word], suppress
     }
 }
 
-fn apply_suppression(alternative: &mut Alternatives, suppress: &[bool]) {
+pub(super) fn apply_suppression(alternative: &mut Alternatives, suppress: &[bool]) {
     if !suppress.iter().any(|&flag| flag) {
         return;
     }

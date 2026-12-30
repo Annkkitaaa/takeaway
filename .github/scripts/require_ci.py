@@ -12,9 +12,9 @@ import sys
 
 # Include the underlying jobs so a green rollup with skipped native work is insufficient.
 REQUIRED = {
-    "changes", "api-checks", "repo-guard", "mac-native",
+    "changes", "api-checks", "repo-guard",
     "quick-crates", "quick-app", "rust-crates", "mac-app", "mac-checks", "takeaway-api",
-    "crates-portable", "crates-windows", "crates-checks (test)", "crates-checks (clippy)", "app-checks (test)", "app-checks (clippy)",
+    "crates-portable", "crates-windows", "crates-checks", "app-checks",
 }
 # What main's own run must show when its heavy lanes were skipped because staging already proved the same tree:
 # the history and secret scan really ran, and the four named checks passed.
@@ -23,7 +23,8 @@ REQUIRED = {
 PROTECTED_PATHS = (".github", "tools/repo-guard")
 MAIN_WHEN_IDENTICAL = {"changes", "identical", "repo-guard", "rust-crates", "mac-app", "mac-checks", "takeaway-api"}
 # The Mac lanes a staging push may skip when the merged pull request already passed them on this very tree.
-MAC = {"mac-native", "crates-checks (test)", "crates-checks (clippy)", "app-checks (test)", "app-checks (clippy)"}
+# mac-native isn't one of them: it runs the Swift tests only when app-checks, which runs them too, is skipped.
+MAC = {"crates-checks", "app-checks"}
 
 
 def gh(path):
@@ -130,10 +131,13 @@ def require_identical(sha):
 
 
 def rechecks(path):
-    """Changes that need the push's own Mac run: the checks themselves, and what keys the caches it saves."""
-    name = path.rsplit("/", 1)[-1]
+    """Changes that need the push's own Mac run: the checks themselves, and the toolchain and flags they run with.
+
+    A dependency change (Cargo.toml, Cargo.lock) may ride on its pull request: the tree is the same, so the run is.
+    The push then saves no cache for the new lockfile, and later runs start from the last one saved.
+    """
     return (path.startswith((".github/", "tools/repo-guard/")) or "/.cargo/" in f"/{path}"
-            or name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml"))
+            or path.rsplit("/", 1)[-1] == "rust-toolchain.toml")
 
 
 def passed_pull_request_run(sha):
@@ -155,7 +159,7 @@ def passed_pull_request_run(sha):
         if compared["status"] != "ahead" or compared["behind_by"] != 0 or len(compared["files"]) >= 300:
             raise SystemExit("The pull request was not up to date, or is too large to read")
         if any(rechecks(f[key]) for f in compared["files"] for key in ("filename", "previous_filename") if key in f):
-            raise SystemExit("Workflows, scripts or dependencies changed")
+            raise SystemExit("Workflows, scripts or the toolchain changed")
         runs = api(f"workflows/ci.yml/runs?event=pull_request&head_sha={head}&per_page=1")["workflow_runs"]
         run = next(iter(runs), None)
         if not (
@@ -204,6 +208,15 @@ def passed_in_pull_request(sha):
         return False
 
 
+def builds_saved():
+    """Only a staging push that runs the Mac lanes saves their builds, so one with none saved must run them."""
+    try:
+        keys = [cache["key"] for cache in api("caches?ref=refs/heads/staging&key=ci-deps-v2-&per_page=100")["actions_caches"]]
+        return all(any(key.startswith(f"ci-deps-v2-{job}-xcode-") for key in keys) for job in MAC)
+    except Exception:
+        return False
+
+
 def same_as_staging(sha):
     """For the CI run on main: can the heavy lanes be skipped? False on any doubt. The deploy gate decides again on its own."""
     try:
@@ -218,7 +231,7 @@ if __name__ == "__main__":
         is_main_push = os.environ.get("GITHUB_EVENT_NAME") == "push" and os.environ.get("GITHUB_REF") == "refs/heads/main"
         same = is_main_push and same_as_staging(os.environ["GITHUB_SHA"])
         is_staging_push = os.environ.get("GITHUB_EVENT_NAME") == "push" and os.environ.get("GITHUB_REF") == "refs/heads/staging"
-        proven = is_staging_push and passed_in_pull_request(os.environ["GITHUB_SHA"])
+        proven = is_staging_push and passed_in_pull_request(os.environ["GITHUB_SHA"]) and builds_saved()
         with open(os.environ["GITHUB_OUTPUT"], "a") as out:
             out.write(f"same={'true' if same else 'false'}\nmac-proven={'true' if proven else 'false'}\n")
         print(f"same={same} mac-proven={proven}")

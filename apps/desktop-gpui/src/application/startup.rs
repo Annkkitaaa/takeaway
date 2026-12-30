@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use crate::{
+    meeting::{MeetingServices, recording_probe},
     platform::package,
     ui::{
         a11y::Accessible,
@@ -407,4 +408,77 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                     }),
             ),
     )
+}
+
+/// Shares the meeting services, then asks for a search index merge.
+pub(super) fn publish_meetings(services: &MeetingServices, runtime: &RuntimeHandle, cx: &mut App) {
+    cx.set_global(services.clone());
+    if let Err(error) = runtime.compact_search(recording_probe(cx)) {
+        tracing::warn!(%error, "could not ask for the search index merge");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::Arc, time::Duration};
+
+    use desktop_runtime::{Profile, RuntimeHandle};
+    use futures::executor::block_on;
+
+    use super::{super::ProfileStorage, publish_meetings};
+    use crate::meeting::{MeetingServices, capture::CaptureService, playback::Playback};
+
+    #[gpui::test]
+    fn start_asks_for_the_search_index_merge(cx: &mut gpui::TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let database = root.path().join("test.sqlite");
+        let (runtime, ready) = RuntimeHandle::start(Profile { database }).unwrap();
+        block_on(ready.receive()).unwrap();
+        for sql in [
+            "INSERT INTO sessions (id,title) VALUES ('a','first'),('b','second')",
+            "UPDATE sessions SET deleted_at='2026-01-01T00:00:00Z' WHERE id='a'",
+        ] {
+            let write = runtime.submit(move |services| async move {
+                let done = services.executor.execute(sql.into(), vec![]).await;
+                done.map_err(crate::product::local::failure)?;
+                Ok(())
+            });
+            block_on(write.unwrap().receive()).unwrap();
+            block_on(runtime.sync_search().unwrap().receive()).unwrap();
+        }
+        let meta = root.path().join("vault/search_index/meta.json");
+        let removed = || {
+            let meta: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&meta).unwrap()).unwrap();
+            let segments = meta["segments"].as_array().unwrap();
+            segments.iter().any(|segment| !segment["deletes"].is_null())
+        };
+        assert!(removed());
+
+        let vault = root.path().join("vault");
+        let services = MeetingServices {
+            capture: CaptureService::spawn(
+                runtime.clone(),
+                Arc::new(takeaway_audio_mock::MockAudio::new(1)),
+                Arc::new(ProfileStorage {
+                    root: vault.clone(),
+                    vault: vault.clone(),
+                }),
+                Arc::new(|_| Box::pin(std::future::pending())),
+            )
+            .unwrap(),
+            playback: Playback::spawn().unwrap(),
+            vault,
+        };
+        cx.update(|cx| publish_meetings(&services, &runtime, cx));
+
+        for _ in 0..300 {
+            if !removed() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!removed(), "the start did not ask for a merge");
+        block_on(runtime.shutdown()).unwrap();
+    }
 }

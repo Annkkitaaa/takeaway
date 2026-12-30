@@ -200,7 +200,7 @@ pub struct Allowance {
     pub trial: Option<TrialTier>,
 }
 
-mod ids;
+pub(crate) mod ids;
 mod slack;
 mod switch;
 use ids::{pkce, trial_device};
@@ -947,13 +947,13 @@ impl Platform {
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Checkout opened: returns read the plan until it changes, for up to [`CHECKOUT_WINDOW`].
+    /// Checkout or the billing portal opened: returns read the plan until it changes, for up to [`CHECKOUT_WINDOW`].
     pub fn checkout_opened(&self) {
         let before = plan_of(&self.account());
         *self.checkout_pending() = Some((std::time::Instant::now(), before));
     }
 
-    fn checkout_pending(&self) -> std::sync::MutexGuard<'_, PendingCheckout> {
+    pub(crate) fn checkout_pending(&self) -> std::sync::MutexGuard<'_, PendingCheckout> {
         let mut checkout = self
             .checkout
             .lock()
@@ -1143,7 +1143,7 @@ pub struct SkippedInvite {
 
 const CALLBACK_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
-async fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String> {
+pub(crate) async fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String> {
     loop {
         let (mut stream, _) = listener
             .accept()

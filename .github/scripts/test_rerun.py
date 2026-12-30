@@ -24,11 +24,15 @@ class RestartTests(unittest.TestCase):
         self.assertEqual([j["conclusion"] for j in self.jobs["jobs"]].count("cancelled"), 3)
         self.assertTrue(self.should())
 
-    def test_restarts_stop_after_two(self):
-        self.run["run_attempt"] = 2
+    def test_restarts_stop_after_five(self):
+        self.run["run_attempt"] = 5
         self.assertTrue(self.should())
-        self.run["run_attempt"] = 3
+        self.run["run_attempt"] = 6
         self.assertFalse(self.should())
+
+    def test_the_workflow_and_the_script_stop_at_the_same_attempt(self):
+        yml = (Path(__file__).parent.parent / "workflows" / "rerun-unacquired.yml").read_text()
+        self.assertIn(f"run_attempt <= {rerun.MAX_RESTARTS}\n", yml)
 
     def test_a_job_that_ran_and_failed_is_never_restarted(self):
         failed = next(j for j in self.jobs["jobs"] if j["conclusion"] == "success")
@@ -82,8 +86,8 @@ class RestartTests(unittest.TestCase):
             self.assertIn("rerun-failed-jobs", call.call_args.args[0][-1])
             self.assertEqual(call.call_args.args[0][:4], ["gh", "api", "-X", "POST"])
             call.reset_mock()
-            self.run["run_attempt"] = 3
-            answers[f"actions/runs/{self.run['id']}/attempts/3/jobs?per_page=100"] = self.jobs
+            self.run["run_attempt"] = 6
+            answers[f"actions/runs/{self.run['id']}/attempts/6/jobs?per_page=100"] = self.jobs
             rerun.main()
             call.assert_not_called()
 

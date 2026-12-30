@@ -675,6 +675,17 @@ impl RuntimeHandle {
         self.service(|services| async move { search::sync_now(&services).await })
     }
 
+    /// Asks for a search index merge, held while `recording` says so.
+    pub fn compact_search(
+        &self,
+        recording: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) -> Result<Reply<()>> {
+        self.service(|services| async move {
+            services.search.compact_when_quiet(recording);
+            Ok(())
+        })
+    }
+
     pub fn register_flush(&self, participant: FlushParticipant) -> Result<Reply<()>> {
         self.register_shutdown(ShutdownPhase::ApplicationState, participant)
     }

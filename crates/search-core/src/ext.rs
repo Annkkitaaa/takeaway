@@ -305,6 +305,25 @@ fn build_text_query(
     }
 }
 
+/// What the recorder keeps free on the disk.
+const RECORDER_RESERVE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// A merge writes its new files before the old ones go.
+fn has_room(free: u64, folder: u64) -> bool {
+    free >= folder.saturating_add(RECORDER_RESERVE_BYTES)
+}
+
+fn check_room(folder: &Path) -> crate::Result<()> {
+    let files = std::fs::read_dir(folder)?;
+    let size = files
+        .filter_map(|file| file.ok()?.metadata().ok())
+        .map(|file| file.len());
+    if !has_room(fs4::available_space(folder)?, size.sum()) {
+        return Err(std::io::Error::from(std::io::ErrorKind::StorageFull).into());
+    }
+    Ok(())
+}
+
 impl IndexState {
     pub fn new() -> Self {
         Self::default()
@@ -717,6 +736,53 @@ impl IndexState {
         );
 
         Ok(())
+    }
+
+    /// Merges the segments that hold deleted or replaced documents. Searches go on while it runs.
+    pub async fn merge_deleted(
+        &self,
+        collection: Option<String>,
+        folder: &Path,
+    ) -> crate::Result<()> {
+        let name = resolve_collection_name(collection);
+        let merge = {
+            let mut guard = self.inner.write().await;
+            let collection_index = guard
+                .collections
+                .get_mut(&name)
+                .ok_or_else(|| crate::Error::CollectionNotFound(name.clone()))?;
+            let segments: Vec<_> = collection_index
+                .index
+                .searchable_segment_metas()?
+                .iter()
+                .filter(|segment| segment.has_deletes())
+                .map(|segment| segment.id())
+                .collect();
+            if segments.is_empty() {
+                return Ok(());
+            }
+            check_room(folder)?;
+            collection_index.writer.merge(&segments)
+        };
+        // Waited for with no lock held.
+        let merged = merge.await.map(drop);
+        // After a failed merge too, so its files go. The reader lets go of old ones first.
+        let after = self
+            .inner
+            .read()
+            .await
+            .collections
+            .get(&name)
+            .map(|index| (index.reader.reload(), index.writer.garbage_collect_files()));
+        let mut reloaded = Ok(());
+        if let Some((read, cleanup)) = after {
+            reloaded = read;
+            if let Err(error) = cleanup.await {
+                tracing::warn!(%error, "unused search index files were not removed");
+            }
+        }
+        merged?;
+        Ok(reloaded?)
     }
 
     pub async fn add_document(
@@ -1333,5 +1399,75 @@ mod tests {
         assert_eq!(title_hit.hits[0].document.id, "s1");
         assert!(title_hit.hits[0].document.content.is_empty());
         assert!(title_hit.hits[0].content_snippet.is_none());
+    }
+
+    #[test]
+    fn a_merge_needs_room_for_the_index_and_the_recorder() {
+        assert!(has_room(RECORDER_RESERVE_BYTES + 10, 10));
+        assert!(!has_room(RECORDER_RESERVE_BYTES + 9, 10));
+    }
+
+    #[tokio::test]
+    async fn merge_deleted_leaves_only_live_documents() {
+        use tantivy::schema::Document as _;
+
+        let vault = tempfile::tempdir().unwrap();
+        let state = IndexState::new();
+        state
+            .register_collection_in(vault.path(), CollectionConfig::default_collection())
+            .await
+            .unwrap();
+        state
+            .apply_document_batch(
+                None,
+                vec![
+                    sample_doc("gone", "Gone", "zyzzyva", 1_000),
+                    sample_doc("kept", "Kept", "roadmap", 2_000),
+                ],
+                Vec::new(),
+            )
+            .await
+            .unwrap();
+        state.remove_document(None, "gone".into()).await.unwrap();
+        // Stored documents of every segment, and files of segments no longer listed.
+        // Read as JSON: Debug prints text as bytes.
+        let left = async || {
+            let guard = state.inner.read().await;
+            let collection = guard.collections.values().next().unwrap();
+            let mut stored = String::new();
+            let mut live = Vec::new();
+            for segment in collection.reader.searcher().segment_readers() {
+                live.push(segment.segment_id().uuid_string());
+                let store = segment.get_store_reader(0).unwrap();
+                for id in 0..segment.max_doc() {
+                    let document: TantivyDocument = store.get(id).unwrap();
+                    stored.push_str(&document.to_json(&collection.schema));
+                }
+            }
+            let stale = std::fs::read_dir(vault.path().join(crate::DEFAULT_INDEX_PATH))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .filter(|name| {
+                    let id = name.split('.').next().unwrap();
+                    id.len() == 32 && !live.iter().any(|live| live == id)
+                })
+                .count();
+            (stored, stale)
+        };
+        // Both are readable before the merge.
+        let before = left().await.0;
+        assert!(before.contains("roadmap"), "stored text is not readable");
+        assert!(
+            before.contains("zyzzyva"),
+            "the removed document is still in its segment"
+        );
+
+        let folder = vault.path().join(crate::DEFAULT_INDEX_PATH);
+        state.merge_deleted(None, &folder).await.unwrap();
+
+        let (stored, stale) = left().await;
+        assert!(!stored.contains("zyzzyva"));
+        assert!(stored.contains("roadmap"));
+        assert_eq!(stale, 0, "files of the old segment remain");
     }
 }

@@ -25,6 +25,10 @@ use super::simple::resample_audio_to_channel_files_until;
 use super::{BatchParams, BatchRunOutput, KnownSpeaker};
 use crate::BatchRuntime;
 
+/// Two labels less alike than this are two people, whatever the invite says. Lower than the bar
+/// for recognising a saved voice, because the count already hints that one voice was split.
+const SAME_VOICE_SCORE: f32 = 0.5;
+
 pub(super) const CONSOLIDATION_PROVIDER: &str = "wespeaker-local";
 
 /// A provider speaker on one transcript channel, ready to be compared.
@@ -346,8 +350,9 @@ pub(super) struct ConsolidationPlan {
 /// Decides which provider labels are the same voice. Known participants come
 /// first: two labels that both match one voiceprint are one person. Then the
 /// count: while more labels remain than the session can hold, the two most
-/// similar are merged. Like the on-device diarizer, a participant count is
-/// treated as authoritative rather than as a soft hint. Only then do labels
+/// similar are merged, as long as they sound alike. The count comes from the
+/// invite, and people join who were never on it, so a voice that sounds like
+/// nobody else keeps its own label. Only then do labels
 /// with no clean speech to embed follow whichever embedded speaker they sit
 /// closest to in time; within the count a brief talker keeps their own label.
 pub(super) fn consolidate_profiles(
@@ -550,7 +555,8 @@ fn fold_unembedded(clusters: &mut Vec<Cluster>) {
 /// Only clusters with embedding evidence are merged; with none at all the
 /// provider's labels stand, however many there are. Two clusters that matched
 /// different known participants are never merged, even if that leaves the
-/// channel over the cap: the count was wrong, the voiceprints were not.
+/// channel over the cap: the count was wrong, the voiceprints were not. The
+/// same goes for two voices less alike than [`SAME_VOICE_SCORE`].
 fn merge_until_within_cap(clusters: &mut Vec<Cluster>, cap: usize) {
     while clusters.len() > cap.max(1) {
         let mut best: Option<(usize, usize, f32)> = None;
@@ -568,7 +574,9 @@ fn merge_until_within_cap(clusters: &mut Vec<Cluster>, cap: usize) {
                 let Some(score) = cosine_similarity(a, b) else {
                     continue;
                 };
-                if best.is_none_or(|(_, _, best_score)| score > best_score) {
+                if score >= SAME_VOICE_SCORE
+                    && best.is_none_or(|(_, _, best_score)| score > best_score)
+                {
                     best = Some((left, right, score));
                 }
             }
@@ -686,17 +694,31 @@ mod tests {
     }
 
     #[test]
-    fn a_count_of_one_collapses_every_label() {
+    fn a_count_of_one_collapses_labels_that_sound_alike() {
         let plan = consolidate_profiles(
             vec![
                 profile(0, Some(vec![1.0, 0.0]), vec![0.0]),
-                profile(1, Some(vec![0.0, 1.0]), vec![1.0]),
-                profile(2, Some(vec![-1.0, 0.0]), vec![2.0]),
+                profile(1, Some(vec![0.9, 0.3]), vec![1.0]),
+                profile(2, Some(vec![0.8, -0.3]), vec![2.0]),
             ],
             Some(1),
             &[],
         );
         assert!(plan.mapping.iter().all(|(_, new)| *new == 0));
+    }
+
+    #[test]
+    fn a_voice_nobody_invited_keeps_its_own_label() {
+        let plan = consolidate_profiles(
+            vec![
+                profile(0, Some(vec![1.0, 0.0, 0.0]), vec![0.0]),
+                profile(1, Some(vec![0.0, 1.0, 0.0]), vec![1.0]),
+                profile(2, Some(vec![0.97, 0.1, 0.0]), vec![2.0]),
+            ],
+            Some(1),
+            &[],
+        );
+        assert_eq!(plan.mapping, vec![(0, 0), (1, 1), (2, 0)]);
     }
 
     #[test]

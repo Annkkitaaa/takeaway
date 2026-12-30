@@ -10,6 +10,7 @@ description = "Full-text search core using Tantivy"
 default = []
 
 [dependencies]
+fs4 = { version = "0.13.1", default-features = false, features = ["sync"] }
 serde = { workspace = true, features = ["derive"] }
 takeaway-language = { workspace = true, features = ["detect"] }
 tantivy = "0.26"

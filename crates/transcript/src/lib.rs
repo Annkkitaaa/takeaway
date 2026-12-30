@@ -10,6 +10,7 @@ mod render;
 mod segments;
 mod session_render;
 mod speaker_context;
+mod spoken_names;
 mod synthetic_render;
 pub use meeting_speakers::{
     MeetingCueEvidence, MeetingEvidenceGap, MeetingEvidenceParticipant, MeetingEvidencePlatform,
@@ -19,6 +20,7 @@ pub use speaker_context::{
     ProvisionalSpeakerLabel, SpeakerContext, SpeakerContextInterval, SpeakerResolutionReason,
     segment_options_for_assignments,
 };
+pub use spoken_names::{NameSuggestion, SpokenTurn, suggest_spoken_names};
 pub use synthetic_render::{sort_rendered_transcript_segments, synthetic_timing_from_metadata};
 mod types;
 mod words;

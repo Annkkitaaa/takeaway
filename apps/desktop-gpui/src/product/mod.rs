@@ -73,6 +73,7 @@ pub struct ProductPane {
     notice: String,
     insights: Option<(String, Entity<insights::InsightsView>)>,
     imports: Option<Entity<local::imports_view::ImportsView>>,
+    imports_subscription: Option<Subscription>,
     _search_subscription: Subscription,
     service_subscription: Option<Subscription>,
     settings_subscription: Option<Subscription>,
@@ -154,6 +155,7 @@ impl ProductPane {
             notice: String::new(),
             insights: None,
             imports: None,
+            imports_subscription: None,
             _search_subscription: subscription,
             service_subscription: None,
             settings_subscription: None,
@@ -386,7 +388,14 @@ impl ProductPane {
         }
         // Insights reload on each visit.
         self.insights = None;
-        self.imports = None;
+        if !self
+            .imports
+            .as_ref()
+            .is_some_and(|view| view.read(cx).importing())
+        {
+            self.imports = None;
+            self.imports_subscription = None;
+        }
         let surface = match page.id {
             "permissions" => Some(Surface::Permissions),
             "developers" => Some(Surface::Developers),

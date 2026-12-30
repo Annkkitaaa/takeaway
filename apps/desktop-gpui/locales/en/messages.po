@@ -5,6 +5,12 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Language: en\n"
 
+msgid "Check again"
+msgstr "Check again"
+
+msgid "If you paid, it can take a few minutes."
+msgstr "If you paid, it can take a few minutes."
+
 msgid "Still transcribing the rest of this meeting."
 msgstr "Still transcribing the rest of this meeting."
 
@@ -14,8 +20,20 @@ msgstr "The rest is waiting for more hours. It starts again on its own."
 msgid "The rest is waiting. It starts again on its own."
 msgstr "The rest is waiting. It starts again on its own."
 
+msgid "This can take a moment."
+msgstr "This can take a moment."
+
+msgid "Updating your plan…"
+msgstr "Updating your plan…"
+
 msgid "We couldn't finish this transcript. Your audio is safe on this Mac."
 msgstr "We couldn't finish this transcript. Your audio is safe on this Mac."
+
+msgid "Your plan hasn’t changed yet"
+msgstr "Your plan hasn’t changed yet"
+
+msgid "Your plan hasn’t changed yet. If you paid, it can take a few minutes."
+msgstr "Your plan hasn’t changed yet. If you paid, it can take a few minutes."
 
 msgid "\"{title}\" is ready to read."
 msgstr "\"{title}\" is ready to read."
@@ -1872,6 +1890,42 @@ msgstr "Summary format cannot be empty."
 msgid "Couldn't write your notes"
 msgstr "Couldn't write your notes"
 
+msgid "Add name"
+msgstr "Add name"
+
+msgid "Add name for {name}"
+msgstr "Add name for {name}"
+
+msgid "Change"
+msgstr "Change"
+
+msgid "Change {name}"
+msgstr "Change {name}"
+
+msgid "Names come from the calendar invite and from what people said. Nothing changes until you press the button."
+msgstr "Names come from the calendar invite and from what people said. Nothing changes until you press the button."
+
+msgid "Not on the invite"
+msgstr "Not on the invite"
+
+msgid "Pause {name}"
+msgstr "Pause {name}"
+
+msgid "Play {name}"
+msgstr "Play {name}"
+
+msgid "Use all {count} names"
+msgstr "Use all {count} names"
+
+msgid "Use both names"
+msgstr "Use both names"
+
+msgid "Use this name"
+msgstr "Use this name"
+
+msgid "Who spoke when"
+msgstr "Who spoke when"
+
 msgid "You're out of hours"
 msgstr "You're out of hours"
 
@@ -3007,6 +3061,153 @@ msgstr "Connect Zapier"
 #: src/workspace/open_note/slack_preview.rs
 msgid "Send to Zapier"
 msgstr "Send to Zapier"
+
+msgid "Getting started"
+msgstr "Getting started"
+
+msgid "Not done"
+msgstr "Not done"
+
+msgid "Calendar connected"
+msgstr "Calendar connected"
+
+msgid "Connect your calendar"
+msgstr "Connect your calendar"
+
+msgid "Record one minute"
+msgstr "Record one minute"
+
+msgid "Say anything. Your notes are ready right after."
+msgstr "Say anything. Your notes are ready right after."
+
+msgid "Say anything, then press Stop."
+msgstr "Say anything, then press Stop."
+
+msgid "First recording made"
+msgstr "First recording made"
+
+msgid "Share your first notes"
+msgstr "Share your first notes"
+
+msgid "First notes shared"
+msgstr "First notes shared"
+
+msgid "First notes ready to send"
+msgstr "First notes ready to send"
+
+msgid "Your next meeting"
+msgstr "Your next meeting"
+
+msgid "Connect your calendar to see your next meeting here."
+msgstr "Connect your calendar to see your next meeting here."
+
+msgid "Takeaway reminds you 2 minutes before."
+msgstr "Takeaway reminds you 2 minutes before."
+
+msgid "First meeting recorded"
+msgstr "First meeting recorded"
+
+msgid "{done} of {total}"
+msgstr "{done} of {total}"
+
+msgid "Bring your meetings with you"
+msgstr "Bring your meetings with you"
+
+msgid "Sign in once and we’ll do the rest. Your old notes stay just as you wrote them."
+msgstr "Sign in once and we’ll do the rest. Your old notes stay just as you wrote them."
+
+msgid "Bring everything"
+msgstr "Bring everything"
+
+msgid "Use a file instead"
+msgstr "Use a file instead"
+
+msgid "Moving your meetings in"
+msgstr "Moving your meetings in"
+
+msgid "{0} of {1} are here. Carry on with your day, we’ll finish this quietly."
+msgstr "{0} of {1} are here. Carry on with your day, we’ll finish this quietly."
+
+msgid "Just arrived"
+msgstr "Just arrived"
+
+msgid "Everything arrived safely"
+msgstr "Everything arrived safely"
+
+msgid "Most of it arrived"
+msgstr "Most of it arrived"
+
+msgid "All your {0} meetings are on this Mac now. Takeaway will look after them from here."
+msgstr "All your {0} meetings are on this Mac now. Takeaway will look after them from here."
+
+msgid "{0} meetings are here. {1} didn’t come across, so try again in a while."
+msgstr "{0} meetings are here. {1} didn’t come across, so try again in a while."
+
+msgid "meetings"
+msgstr "meetings"
+
+msgid "transcripts"
+msgstr "transcripts"
+
+msgid "first meeting"
+msgstr "first meeting"
+
+msgid "See my meetings"
+msgstr "See my meetings"
+
+msgid "Nothing was changed in {0}."
+msgstr "Nothing was changed in {0}."
+
+msgid "Ask Granola for the file"
+msgstr "Ask Granola for the file"
+
+msgid "I have the file"
+msgstr "I have the file"
+
+msgid "One more step"
+msgstr "One more step"
+
+msgid "Granola’s free plan only shares the last 30 days with other apps. Its export file has everything, and comes by email within a few hours."
+msgstr "Granola’s free plan only shares the last 30 days with other apps. Its export file has everything, and comes by email within a few hours."
+
+msgid "No rush. This will be here when you’re back."
+msgstr "No rush. This will be here when you’re back."
+
+msgid "Granola"
+msgstr "Granola"
+
+msgid "Circleback"
+msgstr "Circleback"
+
+msgid "Takeaway couldn't reach Granola. Check your connection and try again."
+msgstr "Takeaway couldn't reach Granola. Check your connection and try again."
+
+msgid "Granola sent something Takeaway couldn't read. Use a file instead."
+msgstr "Granola sent something Takeaway couldn't read. Use a file instead."
+
+msgid "Sign-in to Granola wasn't finished. Try again."
+msgstr "Sign-in to Granola wasn't finished. Try again."
+
+msgid "Granola asked Takeaway to slow down. Try again in a few minutes and it carries on from here."
+msgstr "Granola asked Takeaway to slow down. Try again in a few minutes and it carries on from here."
+
+msgid "There were no meetings to bring over."
+msgstr "There were no meetings to bring over."
+
+msgid "Nothing came across this time. Try again."
+msgstr "Nothing came across this time. Try again."
+
+msgid "Sign in to Granola"
+msgstr "Sign in to Granola"
+
+msgid "Your browser is open. Come back here when you’re done."
+msgstr "Your browser is open. Come back here when you’re done."
+
+msgid "Carry on with your day, we’ll finish this quietly."
+msgstr "Carry on with your day, we’ll finish this quietly."
+
+msgid "Stop for now"
+msgstr "Stop for now"
 
 msgid "Each action item gets a Send to Reminders button. Reminders go to your default list."
 msgstr "Each action item gets a Send to Reminders button. Reminders go to your default list."

@@ -57,6 +57,7 @@
 - Get the full transcript, a clean copy and short notes when the meeting ends.
 - Chat with one meeting or all of them, and see the lines an answer came from.
 - Keep follow-ups in one list with action items, folders and calendar.
+- Send notes to Slack and tasks to Zapier, or draft a follow-up email. You see it first and press Send yourself.
 - Lock a note, restore an earlier version or export to PDF, TXT, Markdown or Org.
 - Let your AI agents read your meetings through the MCP server, with edits you approve.
 

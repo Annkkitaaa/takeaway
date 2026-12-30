@@ -716,6 +716,111 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
 mod tests {
     use super::*;
 
+    async fn sql(
+        runtime: &crate::RuntimeHandle,
+        query: String,
+        params: Vec<serde_json::Value>,
+    ) -> Vec<serde_json::Value> {
+        runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(query, params)
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    }
+
+    /// Ticked, unticked, re-synced and doubled events, in a library as 1.0.5 has it today.
+    #[tokio::test]
+    async fn an_older_library_migrates_and_the_list_looks_events_up_by_tracking_id() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = crate::Profile {
+            database: directory.path().join("library.sqlite"),
+        };
+        let (runtime, ready) = crate::RuntimeHandle::start(profile.clone()).unwrap();
+        ready.receive().await.unwrap();
+        sql(
+            &runtime,
+            "DROP INDEX IF EXISTS idx_events_calendar_tracking".into(),
+            vec![],
+        )
+        .await;
+        sql(
+            &runtime,
+            "DELETE FROM _sqlx_migrations WHERE version = 20261224000100".into(),
+            vec![],
+        )
+        .await;
+        // id, calendar, tracking id, start, deleted
+        for (id, calendar, tracking, day, deleted) in [
+            ("ticked", "c", "t1", "01", false),
+            ("unticked", "c", "t2", "02", true),
+            ("resynced-old", "c", "t3", "03", true),
+            ("resynced-new", "c", "t3", "04", false),
+            ("twice-late", "c", "t4", "09", false),
+            ("twice-early", "c", "t4", "05", false),
+            ("no-calendar", "", "t5", "06", false),
+        ] {
+            let deleted = if deleted {
+                "'2026-03-30T00:00:00Z'"
+            } else {
+                "NULL"
+            };
+            sql(&runtime, format!("INSERT INTO events(id,calendar_id,tracking_id_event,started_at,deleted_at) VALUES ('{id}','{calendar}','{tracking}','2026-03-{day}T10:00:00Z',{deleted})"), vec![]).await;
+        }
+        // note, direct link, saved calendar (empty: none saved), tracking id
+        for (note, link, calendar, tracking) in [
+            ("a", "ticked", "c", "t1"),
+            ("b", "unticked", "c", "t2"),
+            ("c", "resynced-old", "c", "t3"),
+            ("d", "gone", "c", "t4"),
+            ("e", "gone", "", "t5"),
+        ] {
+            let calendar = if calendar.is_empty() {
+                String::new()
+            } else {
+                format!("\"calendar_id\":\"{calendar}\",")
+            };
+            sql(&runtime, format!("INSERT INTO sessions(id,title,event_id,event_json,created_at) VALUES ('{note}','{note}','{link}','{{{calendar}\"tracking_id\":\"{tracking}\",\"started_at\":\"2026-02-01T10:00:00Z\"}}','2026-01-01T00:00:00Z')"), vec![]).await;
+        }
+        let query = library_sql(SEARCH_FILTER, false);
+        let params = vec!["".into(), 100.into(), 0.into()];
+        let before = sql(&runtime, query.clone(), params.clone()).await;
+        let mut starts: Vec<(String, String)> = before
+            .iter()
+            .map(|row| {
+                let text = |key: &str| row[key].as_str().unwrap().to_owned();
+                (text("id"), text("event_start")[..10].to_owned())
+            })
+            .collect();
+        starts.sort();
+        let expected = [
+            ("a", "2026-03-01"),
+            ("b", "2026-02-01"),
+            ("c", "2026-03-04"),
+            ("d", "2026-03-05"),
+            ("e", "2026-03-06"),
+        ]
+        .map(|(note, day)| (note.to_owned(), day.to_owned()));
+        assert_eq!(starts, expected);
+        runtime.shutdown().await.unwrap();
+
+        let (runtime, ready) = crate::RuntimeHandle::start(profile).unwrap();
+        ready.receive().await.unwrap();
+        assert_eq!(sql(&runtime, query.clone(), params.clone()).await, before);
+        let plan = sql(&runtime, format!("EXPLAIN QUERY PLAN {query}"), params).await;
+        assert!(
+            format!("{plan:?}").contains("idx_events_calendar_tracking"),
+            "{plan:#?}"
+        );
+        runtime.shutdown().await.unwrap();
+    }
+
     #[test]
     fn posix_tags_sort_by_case_and_accent_order() {
         for locale in ["C", "POSIX", "en-US-posix"] {
