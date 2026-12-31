@@ -150,11 +150,18 @@ pub struct PlatformAccount {
     /// sign-in can hold a slot for minutes.
     tokio: tokio::runtime::Handle,
     host: Arc<NativeHost>,
+    /// The billing page last opened was checkout, not the portal.
+    pub from_checkout: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl gpui::Global for PlatformAccount {}
 
 impl PlatformAccount {
+    /// A billing page was opened and the plan hasn't changed since.
+    pub fn awaiting_plan(&self) -> bool {
+        self.platform.checkout_pending().is_some()
+    }
+
     /// Reloads who is signed in and their plan.
     pub fn refresh(&self) -> BoxFuture<'static, Result<()>> {
         let platform = self.platform.clone();
@@ -171,6 +178,23 @@ impl PlatformAccount {
             .tokio
             .spawn(async move { platform.refresh_if_older(within).await });
         Box::pin(async move { read.await.map_err(|_| ServiceError::Closed)? })
+    }
+
+    /// Runs "Add to Slack" until it is done or `cancel`'s sender is dropped. Off the service
+    /// lane: the person may take minutes on Slack's page.
+    pub fn add_to_slack(
+        &self,
+        cancel: tokio::sync::oneshot::Receiver<()>,
+    ) -> BoxFuture<'static, Result<()>> {
+        let platform = self.platform.clone();
+        let host = self.host.clone();
+        let task = self.tokio.spawn(async move {
+            tokio::select! {
+                result = platform.add_to_slack(|url| host.open_url(url)) => result,
+                _ = cancel => Ok(()),
+            }
+        });
+        Box::pin(async move { task.await.map_err(|_| ServiceError::Closed)? })
     }
 
     /// Opens the page that adds a work or school email. The next return to the app reads the
@@ -288,12 +312,12 @@ impl PlatformAccount {
             .join(path)
             .map_err(|_| failure("Invalid billing address"));
         let (platform, host) = (self.platform.clone(), self.host.clone());
+        let from_checkout = self.from_checkout.clone();
         Box::pin(async move {
             host.open_url(url?).await?;
-            if checkout {
-                // Coming back to the app reads the plan again, even inside the recheck window.
-                platform.checkout_opened();
-            }
+            // Coming back to the app reads the plan again, even inside the recheck window.
+            from_checkout.store(checkout, std::sync::atomic::Ordering::Relaxed);
+            platform.checkout_opened();
             Ok(())
         })
     }
@@ -378,8 +402,7 @@ impl NativeServices {
         host: Arc<NativeHost>,
     ) -> Result<Self> {
         let profile = storage.root;
-        // A channel run uses the channel's secure store, so the secrets already saved are found
-        // in place.
+        // A channel run finds the secrets already saved in the channel's secure store.
         let (identifier, store): (&str, Arc<dyn SecureStore>) = match storage.channel {
             Some(channel) => (
                 channel.identifier(),
@@ -395,7 +418,7 @@ impl NativeServices {
         // The store is process-wide; in tests the webhook tests install an in-memory one, and the
         // real Keychain must never be reached from a test run.
         #[cfg(not(test))]
-        crate::product::local::webhooks::use_secure_store(store.clone());
+        crate::product::local::use_secure_store(store.clone());
         let platform_account = match platform::Config::from_env(storage.channel) {
             Some(mut config) => {
                 // Every process of the channel shares this folder and its stored session.
@@ -416,6 +439,7 @@ impl NativeServices {
                     runtime: runtime.clone(),
                     tokio,
                     host: host.clone(),
+                    from_checkout: Default::default(),
                 })
             }
             None => None,
@@ -643,6 +667,7 @@ mod tests {
             runtime,
             tokio,
             host,
+            from_checkout: Default::default(),
         };
         (account, directory)
     }
@@ -669,6 +694,78 @@ mod tests {
         // Reading the plan back doesn't wait for the lane either.
         futures::executor::block_on(account.refresh()).unwrap();
         futures::executor::block_on(account.recheck(std::time::Duration::ZERO)).unwrap();
+    }
+
+    #[gpui::test]
+    fn coming_back_from_the_billing_portal_reads_the_plan_too(cx: &mut gpui::TestAppContext) {
+        let (account, _directory) = account(cx);
+        assert!(!account.awaiting_plan());
+        let open = cx.background_executor.spawn(account.billing(false));
+        cx.run_until_parked();
+        futures::executor::block_on(open).unwrap();
+        assert!(account.awaiting_plan());
+    }
+
+    #[gpui::test]
+    fn coming_back_with_the_plan_unchanged_says_it_is_updating(cx: &mut gpui::TestAppContext) {
+        use crate::product::account::{PlanNotice, plan_notice, watch_plan_on_return};
+        let (account, _directory) = account(cx);
+        cx.update(|cx| cx.set_global(account.clone()));
+        cx.update(watch_plan_on_return);
+        assert_eq!(
+            cx.update(|cx| plan_notice(cx)),
+            None,
+            "no billing page was opened"
+        );
+        let open = cx.background_executor.spawn(account.billing(true));
+        cx.run_until_parked();
+        futures::executor::block_on(open).unwrap();
+        cx.update(watch_plan_on_return);
+        assert_eq!(cx.update(|cx| plan_notice(cx)), Some(PlanNotice::Updating));
+
+        let open = cx.background_executor.spawn(account.billing(false));
+        cx.run_until_parked();
+        futures::executor::block_on(open).unwrap();
+        cx.update(watch_plan_on_return);
+        assert_eq!(cx.update(|cx| plan_notice(cx)), None, "the portal is quiet");
+    }
+
+    #[gpui::test]
+    fn a_return_while_checkout_is_opening_leaves_no_message(cx: &mut gpui::TestAppContext) {
+        use crate::product::account::{plan_notice, track_opening, watch_plan_on_return};
+        let (account, _directory) = account(cx);
+        cx.update(|cx| cx.set_global(account.clone()));
+        let open = cx.background_executor.spawn(account.billing(true));
+        cx.run_until_parked();
+        futures::executor::block_on(open).unwrap();
+        // A second checkout on its way to the browser.
+        cx.update(|cx| {
+            track_opening(futures::future::pending::<Result<()>>(), cx, |_, _| {});
+            watch_plan_on_return(cx);
+        });
+        assert_eq!(cx.update(|cx| plan_notice(cx)), None);
+    }
+
+    #[gpui::test]
+    fn a_checkout_that_opens_late_clears_the_message(cx: &mut gpui::TestAppContext) {
+        use crate::product::account::{
+            PlanNotice, plan_notice, track_opening, watch_plan_on_return,
+        };
+        let (account, _directory) = account(cx);
+        cx.update(|cx| cx.set_global(account.clone()));
+        let open = cx.background_executor.spawn(account.billing(true));
+        cx.run_until_parked();
+        futures::executor::block_on(open).unwrap();
+        let (opened, late) = futures::channel::oneshot::channel::<()>();
+        cx.update(|cx| track_opening(late, cx, |_, _| {}));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(21));
+        cx.run_until_parked();
+        cx.update(watch_plan_on_return);
+        assert_eq!(cx.update(|cx| plan_notice(cx)), Some(PlanNotice::Updating));
+        opened.send(()).unwrap();
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| plan_notice(cx)), None);
     }
 
     #[gpui::test]

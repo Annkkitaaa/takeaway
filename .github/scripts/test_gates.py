@@ -205,7 +205,7 @@ class IdenticalTreeTests(unittest.TestCase):
 
     def test_main_runs_in_full_when_the_proof_fails_or_protected_paths_changed(self):
         self.prove_staging()
-        self.jobs[5] = require_ci.MAC - {"mac-native"}
+        self.jobs[5] = require_ci.MAC - {"app-checks"}
         self.assertFalse(self.same())
         self.refused()  # the deploy gate reads the proof again, whatever main's run showed
         self.jobs[5] = set(require_ci.MAC)
@@ -312,6 +312,16 @@ class PullRequestProofTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 require_ci.require_ci("staging", self.MERGE)
 
+    def test_a_dependency_change_rides_on_its_pull_request(self):
+        for path in ("Cargo.lock", "crates/audio/Cargo.toml", "apps/desktop-gpui/Cargo.lock"):
+            with self.subTest(path=path):
+                self.compared["files"] = [{"filename": path}]
+                self.assertTrue(self.proven())
+
+    def test_a_pull_request_that_skipped_the_app_proves_nothing(self):
+        self.jobs[5] = {"mac-native", "crates-checks"}
+        self.assertFalse(self.proven())
+
     def test_any_doubt_runs_the_checks(self):
         good = dict(self.run_)
         for change in (dict(conclusion="cancelled"), dict(conclusion="failure"), dict(status="in_progress"),
@@ -328,8 +338,8 @@ class PullRequestProofTests(unittest.TestCase):
                 self.assertFalse(self.proven())
         self.jobs[5] = set(require_ci.MAC)
         kept = self.compared
-        for path in (".github/workflows/ci.yml", "tools/repo-guard/guard.test.ts", "Cargo.lock",
-                     "crates/audio/Cargo.toml", "apps/desktop-gpui/.cargo/config.toml", "rust-toolchain.toml"):
+        for path in (".github/workflows/ci.yml", "tools/repo-guard/guard.test.ts",
+                     "apps/desktop-gpui/.cargo/config.toml", "rust-toolchain.toml", "apps/desktop-gpui/rust-toolchain.toml"):
             for key in ("filename", "previous_filename"):
                 with self.subTest(changed=path, key=key):
                     self.compared = {**kept, "files": [{"filename": "a", key: path}]}
@@ -346,6 +356,46 @@ class PullRequestProofTests(unittest.TestCase):
         self.assertFalse(self.proven())
         del self.commits[self.MERGE]
         self.assertFalse(self.proven())
+
+
+class MacJobTests(unittest.TestCase):
+    """Two Mac jobs hold every check the five used to, and one failed step can't hide or excuse another."""
+
+    yml = (Path(__file__).parent.parent / "workflows" / "ci.yml").read_text()
+
+    def job(self, name):
+        return re.search(rf"(?ms)^  {name}:\n(.*?)(?=^  [a-z#])", self.yml).group(1)
+
+    def test_the_shared_steps_run_every_check(self):
+        steps = self.job("crates-checks").split("steps: &rust-steps\n", 1)[1]
+        self.assertIn("steps: *rust-steps", self.job("app-checks"))
+        found = {}
+        for step in re.split(r"(?m)^ +- ", steps):
+            for command in ("cargo test ", "cargo clippy ", "swift test ", "unittest test_bundle"):
+                if command in step:
+                    found[command] = step
+        self.assertEqual(len(found), 4)
+        self.assertIn("--workspace $ex --all-targets --no-deps -- -D warnings", found["cargo clippy "])
+        self.assertNotIn("if:", found["cargo test "])
+        self.assertIn("if: ${{ !cancelled() }}", found["cargo clippy "])
+        for command in ("swift test ", "unittest test_bundle"):
+            self.assertIn("if: ${{ !cancelled() && github.job == 'app-checks' }}", found[command])
+        # Lint doesn't need the Swift helpers. Everything else must build them.
+        self.assertEqual([c for c, step in found.items() if "TAKEAWAY_SKIP_SWIFT" in step], ["cargo clippy "])
+        root = Path(__file__).parent.parent
+        others = [f for f in [*root.glob("workflows/*.yml"), *root.glob("actions/*/action.y*ml")] if f.name != "ci.yml"]
+        self.assertFalse([f.name for f in others if "TAKEAWAY_SKIP_SWIFT" in f.read_text()])
+        self.assertEqual(self.yml.count("TAKEAWAY_SKIP_SWIFT"), 1)
+        for command, step in found.items():
+            with self.subTest(command=command):
+                self.assertNotIn("continue-on-error", step)
+
+    def test_the_swift_tests_run_alone_exactly_when_the_app_job_is_skipped(self):
+        native = self.job("mac-native")
+        self.assertIn("needs.changes.outputs.skip-app == 'true'", native)
+        for command in ("swift test --package-path tools/meeting-capture", "python3 -m unittest test_bundle"):
+            self.assertIn(command, native)
+        self.assertNotIn("mac-native", require_ci.REQUIRED | require_ci.MAC)
 
 
 class DocsOnlyTests(unittest.TestCase):
@@ -401,6 +451,77 @@ class DocsOnlyTests(unittest.TestCase):
         yml = (Path(__file__).parent.parent / "workflows" / "ci.yml").read_text()
         self.assertIn('-X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"', yml)
         self.assertEqual(yml.count("actions: write # delete this job"), 2)
+
+
+class SkipListTests(unittest.TestCase):
+    """Nothing Rust reads may sit on a list that skips the Rust checks. The lists come from the workflow itself."""
+
+    root = Path(__file__).parents[2]
+
+    @classmethod
+    def git(cls, *args):
+        return set(subprocess.check_output(["git", "-C", cls.root, "ls-files", "-z", *args], text=True).split("\0")) - {""}
+
+    def skipped(self):
+        """The files that alone skip the crate jobs, and those that alone skip the app job."""
+        yml = (self.root / ".github/workflows/ci.yml").read_text()
+        lists = {n: re.findall(r"':\([^']+'", re.search(rf"{n}=\((.*?)\)\n", yml, re.S).group(1)) for n in ("unrelated", "root_only")}
+        unrelated, root_only = ([spec.strip("'") for spec in lists[n]] for n in ("unrelated", "root_only"))
+        self.assertTrue(unrelated and root_only)
+        lock = (self.root / "apps/desktop-gpui/Cargo.lock").read_text()
+        optional = re.search(r"for crate in ([a-z -]+); do\n +if grep -Fxq", yml).group(1).split()
+        root_only += [f":(exclude)crates/{c}/src" for c in optional if f'name = "{c}"\n' not in lock]
+        every = self.git()
+        crates = every - self.git("--", ".", *unrelated, ":(exclude)apps/desktop-gpui") - self.git("apps/desktop-gpui/packaging/config")
+        return crates, every - self.git("--", ".", *unrelated, *root_only), lock
+
+    @staticmethod
+    def reads(file, text, crate):
+        """Every path a string in this file could name: from the file, from its crate and from the repo's root."""
+        text = re.sub(r"(?m)^\s*//.*$", "", text).replace("{}", "")
+        text = re.sub(r'"\)\s*\.join\("', "/", text)
+        for literal in re.findall(r'"([^"\n]*[/.][^"\n]*)"', text):
+            # A bare name such as README.md is nearly always a file in a test's own folder, not the repo's.
+            for base in (os.path.dirname(file), crate, "") if "/" in literal else (os.path.dirname(file), crate):
+                yield os.path.normpath(os.path.join(base, literal.lstrip("/")))
+
+    def found(self, files, skipped):
+        folders = {str(f) for path in skipped for f in Path(path).parents} - {"."}
+        kept = {str(f) for path in self.git() - skipped for f in Path(path).parents}
+        watched = skipped | (folders - kept)
+        out = set()
+        for file in files:
+            crate = next(str(p) for p in Path(file).parents if (self.root / p / "Cargo.toml").is_file())
+            out |= {(file, path) for path in self.reads(file, (self.root / file).read_text(), crate) if path in watched}
+        return out
+
+    def test_no_rust_file_reads_a_path_that_skips_its_job(self):
+        crates, app, lock = self.skipped()
+        rust = self.git("*.rs", "*Cargo.toml")
+        own = {f for f in rust if f.startswith("apps/desktop-gpui/")}
+        shared = {f for f in rust if f.startswith("crates/") and f'name = "{f.split("/")[1]}"\n' in lock}
+        self.assertTrue(own and shared)
+        self.assertEqual(self.found(rust - own, crates), set())
+        self.assertEqual(self.found(own | shared, app), set())
+        # The docs-only list skips both jobs, so no file Rust reads may be on it either.
+        docs = {path for path in self.git("*.md", "*.mdx") if DocsOnlyTests.docs_only([path])}
+        self.assertTrue(docs)
+        self.assertEqual(self.found(rust, docs), set())
+
+    def test_a_new_read_of_a_skipped_path_is_caught(self):
+        for text in ('include_str!("../../../docs/api.md")', 'concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/guides/start.md")',
+                     'root.join("apps/takeaway-api/src/index.ts")', 'root.join("docs")\n.join("api.md")',
+                     'format!("{}/../../docs/api.md", root)', 'dep = { path = "../../tools/repo-guard" }'):
+            with self.subTest(text=text):
+                crates, app, _ = self.skipped()
+                read = set(self.reads("crates/hooks/src/lib.rs", text, "crates/hooks"))
+                self.assertTrue(read & crates or read & {str(f) for p in crates for f in Path(p).parents})
+
+    def test_a_comment_or_a_bare_name_is_no_read(self):
+        crates, _, _ = self.skipped()
+        for text in ('    // see "docs/api.md"', 'folder.join("README.md")'):
+            with self.subTest(text=text):
+                self.assertFalse(set(self.reads("crates/hooks/src/lib.rs", text, "crates/hooks")) & crates)
 
 
 class ShallowBaseTests(unittest.TestCase):
@@ -462,8 +583,9 @@ class ProductionTagTests(unittest.TestCase):
 class CleanTests(unittest.TestCase):
     repo = Path("/repo")
 
-    def package(self, name, where):
-        return {"name": name, "manifest_path": f"{where}/{name}/Cargo.toml"}
+    def package(self, name, where, *tests):
+        targets = [{"name": name, "kind": ["lib"]}, *({"name": test, "kind": ["test"]} for test in tests)]
+        return {"name": name, "manifest_path": f"{where}/{name}/Cargo.toml", "targets": targets}
 
     def test_names_only_the_repo_owned_packages(self):
         meta = {"packages": [self.package("data", "/repo/crates"), self.package("serde", "/home/.cargo/registry")]}
@@ -471,6 +593,11 @@ class CleanTests(unittest.TestCase):
 
     def test_a_name_shared_with_a_dependency_is_refused(self):
         meta = {"packages": [self.package("data", "/repo/crates"), self.package("data", "/home/.cargo/registry")]}
+        with self.assertRaises(SystemExit):
+            clean_app_path_deps.own_package_names(meta, self.repo)
+
+    def test_a_test_named_like_a_dependency_is_refused(self):
+        meta = {"packages": [self.package("data", "/repo/crates", "image"), self.package("image", "/home/.cargo/registry")]}
         with self.assertRaises(SystemExit):
             clean_app_path_deps.own_package_names(meta, self.repo)
 
@@ -522,31 +649,59 @@ class BaseTests(unittest.TestCase):
                         lengths.main()
 
 
+class BuildsSavedTests(unittest.TestCase):
+    """A staging push may skip the Mac lanes only while their builds are saved; it is the only run that saves them."""
+
+    def saved(self, *keys):
+        with patch.object(require_ci, "api", return_value={"actions_caches": [{"key": key} for key in keys]}):
+            return require_ci.builds_saved()
+
+    def test_every_mac_job_needs_its_own(self):
+        app, crates = "ci-deps-v2-app-checks-xcode-26.3-a", "ci-deps-v2-crates-checks-xcode-26.3-a"
+        self.assertTrue(self.saved(app, crates))
+        for keys in ((), (app,), (crates,), (app, "ci-deps-v2-crates-checks-test-xcode-26.3-a")):
+            with self.subTest(keys=keys):
+                self.assertFalse(self.saved(*keys))
+
+    def test_any_doubt_runs_the_lanes(self):
+        with patch.object(require_ci, "api", side_effect=subprocess.CalledProcessError(1, "gh")):
+            self.assertFalse(require_ci.builds_saved())
+
+
 class PruneTests(unittest.TestCase):
     def cache(self, key, day, ref="refs/heads/staging", id_=None):
         return {"id": id_ or hash((key, day)) % 10**6, "key": key, "created_at": f"2026-12-{day:02d}T00:00:00Z", "ref": ref}
 
-    def test_keeps_the_newest_per_job_and_check_and_never_matches_deploy_caches(self):
+    def test_keeps_the_newest_of_each_kind_and_never_touches_production(self):
         caches = [
-            self.cache("ci-deps-v2-app-checks-test-xcode-26.2-lock-a", 1),
-            self.cache("ci-deps-v2-app-checks-test-xcode-26.2-lock-b", 3),
-            self.cache("ci-deps-v2-app-checks-clippy-xcode-26.2-lock-a", 2),
-            self.cache("ci-deps-v2-crates-checks-test-xcode-26.2-lock-a", 1),
-            self.cache("ci-deps-v2-crates-checks-test-xcode-26.2-lock-b", 2),
-            self.cache("staging-rust-v2-macOS-abc", 1),
+            self.cache("ci-deps-v2-app-checks-xcode-26.2-lock-a", 1),
+            self.cache("ci-deps-v2-app-checks-xcode-26.2-lock-b", 3),
+            self.cache("ci-deps-v2-crates-checks-xcode-26.2-lock-a", 1),
+            self.cache("ci-deps-v2-crates-checks-xcode-26.2-lock-b", 2),
+            self.cache("staging-rust-v3-macOS-abc", 1),
+            self.cache("staging-rust-v3-macOS-def", 2),
+            self.cache("staging-rust-v3-macOS-pr", 9, ref="refs/pull/7/merge"),
             self.cache("production-rust-abc", 1),
+            self.cache("production-rust-def", 2),
             self.cache("ci-deps-v2-app-checks-lint-xcode-26.2-lock-a", 1),
-            self.cache("ci-deps-v2-app-checks-test-xcode-26.2-lock-c", 9, ref="refs/pull/7/merge"),
+            self.cache("ci-deps-v2-app-checks-xcode-26.2-lock-c", 9, ref="refs/pull/7/merge"),
         ]
         delete, keep = prune_ci_caches.stale(caches)
         self.assertEqual(sorted(c["key"] for c in delete), [
-            "ci-deps-v2-app-checks-test-xcode-26.2-lock-a",
-            "ci-deps-v2-crates-checks-test-xcode-26.2-lock-a",
+            "ci-deps-v2-app-checks-lint-xcode-26.2-lock-a",  # a job that no longer exists
+            "ci-deps-v2-app-checks-xcode-26.2-lock-a",
+            "ci-deps-v2-crates-checks-xcode-26.2-lock-a",
+            "staging-rust-v3-macOS-abc",
         ])
         self.assertEqual(len(keep), 3)
-        self.assertFalse(any(c["key"].startswith(("staging-rust", "production-rust")) for c in delete))
+
+    def test_it_runs_even_when_the_mac_jobs_are_skipped(self):
+        yml = (Path(__file__).parent.parent / "workflows" / "ci.yml").read_text()
+        job = re.search(r"(?ms)^  prune-ci-caches:\n(.*?)(?=^  [a-z#])", yml).group(1)
+        self.assertNotIn("needs:", job)
+        self.assertIn("if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/staging' }}", job)
 
     def test_reads_every_page_of_the_listing(self):
         pages = '{"actions_caches":[{"id":1}]}\n{"actions_caches":[{"id":2}]}\n'
         with patch.object(prune_ci_caches, "api", return_value=pages):
-            self.assertEqual([c["id"] for c in prune_ci_caches.listed("o/r")], [1, 2])
+            self.assertEqual([c["id"] for c in prune_ci_caches.listed("o/r", "ci-deps-v2-")], [1, 2])

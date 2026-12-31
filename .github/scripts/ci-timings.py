@@ -88,11 +88,10 @@ def report():
         "api-checks",
         "mac-native",
         "dmg-size",
-        "app-checks (clippy)",
-        "app-checks (test)",
+        "app-checks",
         "crates-portable",
-        "crates-checks (clippy)",
-        "crates-checks (test)",
+        "crates-windows",
+        "crates-checks",
     ):
         if name not in current:
             continue

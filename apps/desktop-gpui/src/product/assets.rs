@@ -19,6 +19,7 @@ icons!(
     "CancelCircleIcon",
     "ChartLineData01Icon",
     "CheckIcon",
+    "CheckThick",
     "CheckmarkCircle02Icon",
     "CodeIcon",
     "CopyIcon",
@@ -40,6 +41,7 @@ icons!(
     "SparkleIcon",
     "Sun01Icon",
     "TakeawayMark",
+    "TakeawayMarkTight",
     "TrashIcon",
     "TriangleAlertIcon",
     "UserIcon",
@@ -143,6 +145,8 @@ brand_images!(
     ("pyannote", "pyannote-logo-black.png"),
     ("aquavoice", "aquavoice-black.png"),
     ("github", "github-icon.svg"),
+    ("granola", "granola.png"),
+    ("circleback", "circleback.png"),
 );
 
 pub fn load(path: &str) -> Option<&'static [u8]> {

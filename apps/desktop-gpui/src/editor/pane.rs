@@ -1,4 +1,5 @@
 mod conflict;
+mod popups;
 
 use std::{
     cell::{Cell, RefCell},
@@ -352,8 +353,7 @@ impl EditorPane {
             this.resize = None;
             this.dragging = false;
             this.drag_scroll = None;
-            this.spell_menu = None;
-            this.dismiss_mention();
+            this.close_menus();
             this.maybe_load_deferred_external(cx);
             cx.notify();
         })
@@ -645,7 +645,6 @@ impl EditorPane {
         }
     }
 
-    #[cfg(test)]
     pub fn set_spell_checker(&mut self, checker: Arc<dyn SpellChecker>, cx: &mut Context<Self>) {
         self.spell_checker = checker;
         self.invalidate_spellcheck();
@@ -2129,6 +2128,7 @@ impl EditorPane {
     }
 
     pub(super) fn slash_commit(&mut self, cx: &mut Context<Self>) {
+        self.close_stale_menus(cx);
         let Some(menu) = self.slash.take() else {
             return;
         };
@@ -2156,31 +2156,6 @@ impl EditorPane {
         }
     }
 
-    fn find_slash(&self) -> Option<SlashMenu> {
-        let model = self.model.as_ref()?;
-        if model.composing() || !model.selection.is_empty() {
-            return None;
-        }
-        let resolved = model.document.resolve(model.selection.head).ok()?;
-        if resolved.node.kind() == "codeBlock" {
-            return None;
-        }
-        let text = clipboard::text_for_range(&model.document, resolved.start..model.selection.head)
-            .ok()?;
-        let (slash, query) = super::menu::slash_query(&text)?;
-        let start = resolved.start + text[..slash].encode_utf16().count();
-        let selected = self
-            .slash
-            .as_ref()
-            .filter(|menu| menu.query == query && menu.start == start)
-            .map_or(0, |menu| menu.selected);
-        Some(SlashMenu {
-            start,
-            query: query.into(),
-            selected,
-        })
-    }
-
     pub fn enable_mentions(&mut self, enabled: bool) {
         self.mention_enabled = enabled;
     }
@@ -2193,29 +2168,7 @@ impl EditorPane {
         if !self.mention_enabled {
             return;
         }
-        let Some(model) = &self.model else {
-            return;
-        };
-        let query = (|| {
-            if !model.selection.is_empty() || model.composing() {
-                return None;
-            }
-            let resolved = model.document.resolve(model.selection.head).ok()?;
-            if resolved.node.kind() == "codeBlock" {
-                return None;
-            }
-            let start = resolved.start.max(model.selection.head.saturating_sub(256));
-            let text =
-                clipboard::text_for_range(&model.document, start..model.selection.head).ok()?;
-            let (prefix, query) = text.rsplit_once('@')?;
-            if prefix.chars().last().is_some_and(|c| !c.is_whitespace())
-                || query.chars().any(char::is_whitespace)
-            {
-                return None;
-            }
-            Some((start + prefix.encode_utf16().count(), query.to_owned()))
-        })();
-        let Some((start, query)) = query else {
+        let Some((start, query)) = self.find_mention() else {
             self.dismiss_mention();
             return;
         };
@@ -2277,6 +2230,7 @@ impl EditorPane {
     }
 
     pub(super) fn commit_mention(&mut self, cx: &mut Context<Self>) {
+        self.close_stale_menus(cx);
         let Some(menu) = &self.mention else {
             return;
         };
@@ -2901,7 +2855,7 @@ impl EditorPane {
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
                             this.selected_image = Some((start, id));
-                            this.spell_menu = None;
+                            this.close_menus();
                             this.close_link_editor(window, cx);
                             this.focus.focus(window, cx);
                             this.dragging = false;
@@ -4658,289 +4612,9 @@ impl Render for EditorPane {
         let entity = cx.entity();
         let handler = entity.clone();
         let viewport_entity = entity.clone();
-        let menu =
-            self.slash.as_ref().and_then(|menu| {
-                let items = menu.items();
-                if items.is_empty() {
-                    return None;
-                }
-                Some(
-                    div()
-                        .id("slash-menu")
-                        .a11y_group(gpui::Role::ListBox, "Commands")
-                        .absolute()
-                        .left(menu_position.x)
-                        .top(menu_position.y)
-                        .w(px(224.))
-                        .max_h(px(256.))
-                        .overflow_y_scroll()
-                        .p_1()
-                        .rounded(crate::ui::theme::radius::LG)
-                        .border_1()
-                        .border_color(colors.border)
-                        .bg(colors.popover)
-                        .text_color(colors.popover_foreground)
-                        .when(!items.is_empty(), |view| {
-                            view.child(
-                                div()
-                                    .px_2()
-                                    .pb(px(2.))
-                                    .text_size(px(10.))
-                                    .line_height(px(15.))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(colors.muted_foreground)
-                                    .child("COMMANDS"),
-                            )
-                        })
-                        .children(items.into_iter().enumerate().map(
-                            |(index, (command, label))| {
-                                div()
-                                    .id(("slash-option", index))
-                                    .a11y_option(label, index == menu.selected)
-                                    .a11y_press(cx, move |this, _, cx| {
-                                        if let Some(menu) = &mut this.slash {
-                                            menu.selected = index;
-                                        }
-                                        this.slash_commit(cx);
-                                    })
-                                    .h(px(32.))
-                                    .px_3()
-                                    .rounded(crate::ui::theme::radius::CONTROL)
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .cursor_pointer()
-                                    .when(index == menu.selected, |view| view.bg(colors.muted))
-                                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                                        if let Some(menu) = &mut this.slash
-                                            && menu.selected != index
-                                        {
-                                            menu.selected = index;
-                                            cx.notify();
-                                        }
-                                    }))
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |this, _, _, cx| {
-                                            if let Some(menu) = &mut this.slash {
-                                                menu.selected = index;
-                                            }
-                                            this.slash_commit(cx);
-                                            cx.stop_propagation();
-                                        }),
-                                    )
-                                    .child(
-                                        gpui::svg()
-                                            .path(command.icon())
-                                            .size(px(16.))
-                                            .flex_shrink_0()
-                                            .text_color(colors.muted_foreground),
-                                    )
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .flex_1()
-                                            .truncate()
-                                            .text_sm()
-                                            .line_height(px(16.))
-                                            .child(label),
-                                    )
-                            },
-                        )),
-                )
-            });
-        let mentions = self
-            .mention
-            .as_ref()
-            .filter(|menu| !menu.results.candidates.is_empty() || menu.results.error.is_some())
-            .map(|menu| {
-                div()
-                    .id("mention-menu")
-                    .a11y_group(gpui::Role::ListBox, "Mentions")
-                    .absolute()
-                    .left(menu_position.x)
-                    .top(menu_position.y)
-                    .max_w(px(280.))
-                    .min_w(px(160.))
-                    .p_1()
-                    .rounded(crate::ui::theme::radius::LG)
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.popover)
-                    .text_color(colors.popover_foreground)
-                    .children(menu.results.candidates.iter().enumerate().map(
-                        |(index, candidate)| {
-                            let icon = match candidate.target {
-                                MentionTarget::Human(_) => "editor/UserIcon.svg",
-                                MentionTarget::Session(_) => "editor/NoteIcon.svg",
-                                MentionTarget::Organization(_) => "editor/Building03Icon.svg",
-                            };
-                            div()
-                                .id(("mention-option", index))
-                                .a11y_option(candidate.label.clone(), index == menu.selected)
-                                .a11y_press(cx, move |this, _, cx| {
-                                    if let Some(menu) = &mut this.mention {
-                                        menu.selected = index;
-                                    }
-                                    this.commit_mention(cx);
-                                })
-                                .h(px(32.))
-                                .px_3()
-                                .rounded(crate::ui::theme::radius::CONTROL)
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .cursor_pointer()
-                                .when(index == menu.selected, |view| view.bg(colors.muted))
-                                .hover(|view| view.bg(colors.muted))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, _, cx| {
-                                        if let Some(menu) = &mut this.mention {
-                                            menu.selected = index;
-                                        }
-                                        this.commit_mention(cx);
-                                        cx.stop_propagation();
-                                    }),
-                                )
-                                .child(
-                                    gpui::svg()
-                                        .path(icon)
-                                        .size(px(16.))
-                                        .flex_shrink_0()
-                                        .text_color(colors.muted_foreground),
-                                )
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_sm()
-                                        .line_height(px(16.))
-                                        .child(candidate.label.clone()),
-                                )
-                        },
-                    ))
-                    .children(menu.results.error.clone().map(|error| {
-                        div()
-                            .id("mention-error")
-                            .a11y_status(error.clone(), false)
-                            .px_2()
-                            .py_1()
-                            .text_sm()
-                            .text_color(colors.muted_foreground)
-                            .child(error)
-                    }))
-            });
-        let spell_popup = self.spell_menu.as_ref().map(|menu| {
-            let suggestion_count = menu.suggestions.len();
-            let ignore_ix = suggestion_count;
-            let learn_ix = suggestion_count + 1;
-            div()
-                .id("spell-menu")
-                .a11y_group(gpui::Role::Menu, "Spelling")
-                .absolute()
-                .left(menu.position.x)
-                .top(menu.position.y)
-                .min_w(px(180.))
-                .max_w(px(240.))
-                .p_1()
-                .rounded(crate::ui::theme::radius::LG)
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.popover)
-                .text_color(colors.popover_foreground)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .when(menu.suggestions.is_empty(), |view| {
-                    view.child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .text_sm()
-                            .text_color(colors.muted_foreground)
-                            .child("No suggestions"),
-                    )
-                })
-                .children(
-                    menu.suggestions
-                        .iter()
-                        .enumerate()
-                        .map(|(index, suggestion)| {
-                            let choice = suggestion.clone();
-                            let press_choice = suggestion.clone();
-                            div()
-                                .id(("spell-suggestion", index))
-                                .a11y_menu_item(suggestion.clone())
-                                .a11y_press(cx, move |this, window, cx| {
-                                    this.apply_spell_suggestion(&press_choice, window, cx);
-                                })
-                                .h(px(28.))
-                                .px_3()
-                                .rounded(crate::ui::theme::radius::CONTROL)
-                                .flex()
-                                .items_center()
-                                .text_sm()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .cursor_pointer()
-                                .when(index == menu.selected, |view| view.bg(colors.muted))
-                                .hover(|view| view.bg(colors.muted))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, window, cx| {
-                                        this.apply_spell_suggestion(&choice, window, cx);
-                                        cx.stop_propagation();
-                                    }),
-                                )
-                                .child(suggestion.clone())
-                        }),
-                )
-                .child(div().my_1().h(px(1.)).bg(colors.border))
-                .child(
-                    div()
-                        .id("spell-ignore")
-                        .a11y_menu_item("Ignore spelling")
-                        .a11y_press(cx, |this, window, cx| this.ignore_spelling(window, cx))
-                        .h(px(28.))
-                        .px_3()
-                        .rounded(crate::ui::theme::radius::CONTROL)
-                        .flex()
-                        .items_center()
-                        .text_sm()
-                        .cursor_pointer()
-                        .when(menu.selected == ignore_ix, |view| view.bg(colors.muted))
-                        .hover(|view| view.bg(colors.muted))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, window, cx| {
-                                this.ignore_spelling(window, cx);
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .child("Ignore spelling"),
-                )
-                .child(
-                    div()
-                        .id("spell-learn")
-                        .a11y_menu_item("Add to dictionary")
-                        .a11y_press(cx, |this, window, cx| this.learn_spelling(window, cx))
-                        .h(px(28.))
-                        .px_3()
-                        .rounded(crate::ui::theme::radius::CONTROL)
-                        .flex()
-                        .items_center()
-                        .text_sm()
-                        .cursor_pointer()
-                        .when(menu.selected == learn_ix, |view| view.bg(colors.muted))
-                        .hover(|view| view.bg(colors.muted))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, window, cx| {
-                                this.learn_spelling(window, cx);
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .child("Add to dictionary"),
-                )
-        });
+        let menu = self.slash_menu(menu_position, colors, cx);
+        let mentions = self.mention_popup(menu_position, colors, cx);
+        let spell_popup = self.spell_popup(colors, cx);
         let weak_focus = cx.weak_entity();
         let weak_select = cx.weak_entity();
         let weak_replace = cx.weak_entity();
@@ -5107,7 +4781,7 @@ impl Render for EditorPane {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                    this.spell_menu = None;
+                    this.close_menus();
                     if this.link_input.is_some() {
                         this.close_link_editor(window, cx);
                     }

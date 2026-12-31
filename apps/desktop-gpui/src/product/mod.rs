@@ -73,6 +73,7 @@ pub struct ProductPane {
     notice: String,
     insights: Option<(String, Entity<insights::InsightsView>)>,
     imports: Option<Entity<local::imports_view::ImportsView>>,
+    imports_subscription: Option<Subscription>,
     _search_subscription: Subscription,
     service_subscription: Option<Subscription>,
     settings_subscription: Option<Subscription>,
@@ -154,6 +155,7 @@ impl ProductPane {
             notice: String::new(),
             insights: None,
             imports: None,
+            imports_subscription: None,
             _search_subscription: subscription,
             service_subscription: None,
             settings_subscription: None,
@@ -386,10 +388,18 @@ impl ProductPane {
         }
         // Insights reload on each visit.
         self.insights = None;
-        self.imports = None;
+        if !self
+            .imports
+            .as_ref()
+            .is_some_and(|view| view.read(cx).importing())
+        {
+            self.imports = None;
+            self.imports_subscription = None;
+        }
         let surface = match page.id {
             "permissions" => Some(Surface::Permissions),
             "developers" => Some(Surface::Developers),
+            "connections" => Some(Surface::Connections),
             _ if navigation::opens_workspace(page) => {
                 cx.emit(OpenWorkspaceSection(page.id));
                 cx.notify();
@@ -414,11 +424,7 @@ impl ProductPane {
         let locale = crate::i18n::current_locale(cx);
         let focused = self.search.focus_handle(cx).is_focused(window);
         let mut groups: Vec<(&'static str, Vec<navigation::Page>)> = Vec::new();
-        for page in navigation::PAGES
-            .iter()
-            .copied()
-            .filter(|page| navigation::matches(*page, &query, locale))
-        {
+        for page in navigation::pages().filter(|page| navigation::matches(*page, &query, locale)) {
             match groups.last_mut() {
                 Some((group, pages)) if *group == page.group => pages.push(page),
                 _ => groups.push((page.group, vec![page])),
@@ -430,8 +436,7 @@ impl ProductPane {
         let clear_search = crate::i18n::t_resolved("Clear search", cx);
         let no_results = crate::i18n::t_resolved("No results found.", cx);
         let settings_nav_label = crate::i18n::t_resolved("Settings", cx);
-        let header = div()
-            .h(px(crate::zoom::TOP_BAR))
+        let header = crate::zoom::top_bar(div(), cx)
             .flex_shrink_0()
             .pt(crate::zoom::window_controls_top(cx))
             .pl(crate::zoom::window_controls_gutter(cx))
@@ -650,7 +655,10 @@ impl ProductPane {
             cx,
         );
         // These surfaces lay out their own title row.
-        let titled = matches!(surface, Some(Surface::Permissions | Surface::Developers));
+        let titled = matches!(
+            surface,
+            Some(Surface::Permissions | Surface::Developers | Surface::Connections)
+        );
         div()
             .flex()
             .flex_col()

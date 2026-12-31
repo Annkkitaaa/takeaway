@@ -14,11 +14,20 @@ from pathlib import Path
 def own_package_names(metadata: dict, repo: Path) -> list[str]:
     """Names of the repo-owned packages. Cargo ignores a package id here and cleans by name, so a name shared with
     a dependency would also clean that dependency; refuse instead (the caller skips the cache save)."""
-    own = {p["name"] for p in metadata["packages"] if Path(p["manifest_path"]).resolve().is_relative_to(repo)}
-    shared = sorted(own & {p["name"] for p in metadata["packages"] if not Path(p["manifest_path"]).resolve().is_relative_to(repo)})
+    ours, others = [], []
+    for package in metadata["packages"]:
+        (ours if Path(package["manifest_path"]).resolve().is_relative_to(repo) else others).append(package)
+    own = {p["name"] for p in ours}
+    # Cleaning removes files by target name too: a test called image took the image library and all that uses it.
+    shared = sorted((own | target_names(ours)) & ({p["name"] for p in others} | target_names(others, {"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"})))
     if shared:
-        raise SystemExit("Repo crates share a name with a dependency: " + ", ".join(shared))
+        raise SystemExit("Repo crates or their tests share a name with a dependency: " + ", ".join(shared))
     return sorted(own)
+
+
+def target_names(packages: list[dict], kinds: set[str] = frozenset({"lib", "bin", "test", "bench"})) -> set[str]:
+    """Of a dependency only the library is ever built here, so its own tests can't clash."""
+    return {t["name"].replace("-", "_") for p in packages for t in p["targets"] if kinds & set(t["kind"])}
 
 
 def clean_command(manifest: Path, ids: list[str], dry_run: bool = False) -> list[str]:

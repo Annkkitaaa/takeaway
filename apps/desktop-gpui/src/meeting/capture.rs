@@ -2930,7 +2930,7 @@ pub(super) mod callback_tests {
         let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
         let capture = CaptureService::spawn(
             runtime.clone(),
-            Arc::new(takeaway_audio_mock::MockAudio::new(0)),
+            Arc::new(takeaway_audio_mock::NoAudio),
             storage.clone(),
             Arc::new(move |session| {
                 let recovery = unused_recovery.clone();
@@ -6129,43 +6129,15 @@ async fn finish_inner(
     let session = SessionId(session_id.as_str().into());
     let transcription_requested = snapshot.batch;
     snapshot.retirer.retire().await?;
-    let validated_audio = if snapshot.retained
-        && let Some(raw_audio_path) = audio_path.as_deref()
-        && let Ok(vault) = storage.vault_base()
-    {
-        let session_for_audio = session.clone();
-        let raw_path = PathBuf::from(raw_audio_path);
-        match tokio::task::spawn_blocking(move || {
-            super::retention::validate_session_audio_path(&vault, &session_for_audio, &raw_path)
-        })
-        .await
-        .map_err(failure)
-        .and_then(|result| result)
-        {
-            Ok(validated) => Some(validated),
-            Err(validation_error) => {
-                tracing::warn!(
-                    session_id = %session.0,
-                    %validation_error,
-                    "ignoring finalized audio path outside resolved session directory"
-                );
-                None
-            }
+    let validated_audio = match audio_path.as_deref() {
+        Some(path) if snapshot.retained => {
+            super::retention::finalized_session_audio(storage, &session, path).await
         }
-    } else {
-        None
+        _ => None,
     };
-    if let Some(validated_path) = validated_audio.clone()
-        && let Err(catalog_error) =
-            super::upload::catalog_session_audio_file(runtime, validated_path, session.clone())
-                .await
-    {
-        tracing::warn!(
-            session_id = %session.0,
-            %catalog_error,
-            "failed to catalog recorded audio"
-        );
-    }
+    // Held to the end: a failure keeps the capture's marker, so recovery catalogs it again.
+    let catalogued =
+        super::recovery::catalog_recorded(runtime, validated_audio.clone(), session.clone()).await;
     if let Some(error) = error {
         emit_capture_finish_events(
             snapshot.duration_seconds,
@@ -6262,6 +6234,7 @@ async fn finish_inner(
     if (validated_audio.is_some() || settles_retained_inherited) && !unresolved {
         super::upload::mark_session_audio_transcription_complete(runtime, session.clone()).await?;
     }
+    catalogued?;
     let transcript = snapshot.transcript.clone();
     let session_for_db = session_id.clone();
     runtime.submit(move |services| async move {
@@ -6288,6 +6261,17 @@ async fn finish_inner(
         services.executor.execute_transaction(statements).await.map_err(failure)?;
         Ok(())
     })?.receive().await?;
+    // The getting started card ticks here: Stop ended well. It never fails a recording.
+    if let Err(error) = crate::product::local::getting_started::mark_recorded(
+        runtime,
+        &session,
+        &snapshot.transcript,
+        validated_audio.is_some(),
+    )
+    .await
+    {
+        tracing::warn!(%error, "the recording was not noted for Home");
+    }
     meeting_router.adopt(&session_id);
     let status: Arc<str> = if unresolved {
         "Recording saved; earlier audio is still waiting for recovery".into()
@@ -6438,7 +6422,7 @@ async fn repair_current_once(
                 }
             }
             while !own.is_empty() {
-                let next = own.drain(..at_once(own.len())).collect();
+                let next = own.drain(..at_once(own.len(), repaired_any)).collect();
                 persistence.flush().await?;
                 let sent = send(
                     &repair.recovery,

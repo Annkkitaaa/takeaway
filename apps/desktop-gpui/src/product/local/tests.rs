@@ -9,7 +9,7 @@ use super::{
     storage::PreparedMove,
 };
 
-async fn runtime(root: &std::path::Path) -> RuntimeHandle {
+pub(super) async fn runtime(root: &std::path::Path) -> RuntimeHandle {
     let (runtime, ready) = RuntimeHandle::start(Profile {
         database: root.join("library.sqlite"),
     })

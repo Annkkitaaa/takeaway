@@ -57,6 +57,7 @@
 - Get the full transcript, a clean copy and short notes when the meeting ends.
 - Chat with one meeting or all of them, and see the lines an answer came from.
 - Keep follow-ups in one list with action items, folders and calendar.
+- Send notes to Slack and tasks to Zapier, or draft a follow-up email. You see it first and press Send yourself.
 - Lock a note, restore an earlier version or export to PDF, TXT, Markdown or Org.
 - Let your AI agents read your meetings through the MCP server, with edits you approve.
 
@@ -92,6 +93,8 @@ Build it yourself with the [Mac app README](apps/desktop-gpui/README.md).
 ## Contributing
 
 Pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md); contributors sign the [CLA](CLA.md) on their first pull request. To report a security problem, see [SECURITY.md](SECURITY.md).
+
+Nothing merges into `staging` without Aayush's own approval on GitHub. Only Aayush merges `staging` into `main`. Agents never approve, never merge without that approval, and never push straight to either branch: open a pull request and ask Aayush.
 
 ## Licence
 

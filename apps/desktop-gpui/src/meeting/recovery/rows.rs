@@ -166,7 +166,10 @@ pub(crate) fn is_refusal(error: &ServiceError) -> bool {
     use desktop_runtime::TranscriptionErrorKind as Kind;
     match error.transcription_kind() {
         Some(kind) => {
-            matches!(kind, Kind::SignedOut | Kind::OutOfHours | Kind::Paused) || is_busy(error)
+            matches!(
+                kind,
+                Kind::SignedOut | Kind::KeyRefused | Kind::OutOfHours | Kind::Paused
+            ) || is_busy(error)
         }
         // The app's own answers before any request: no session (typed), or no plan.
         None => {
@@ -191,9 +194,10 @@ pub(crate) fn is_busy(error: &ServiceError) -> bool {
     )
 }
 
-/// How many pieces go up at once: two, as Platform allows, once a backlog has built up.
-pub(crate) fn at_once(waiting: usize) -> usize {
-    if waiting >= 4 { 2 } else { 1 }
+/// How many pieces go up at once: two, as Platform allows, once a backlog has built up. Until one
+/// gets through they go alone, so a refusal costs one upload.
+pub(crate) fn at_once(waiting: usize, answered: bool) -> usize {
+    if answered && waiting >= 4 { 2 } else { 1 }
 }
 
 /// Sends these pieces of one transcript side by side: where each ends, and how it went.
@@ -225,8 +229,9 @@ pub(crate) async fn send(
     .await
 }
 
-/// A backlog after a break goes up two at a time. The first failure leaves the rest to the
-/// pass that follows, which keeps count and knows what stops it.
+/// A backlog after a break goes up two at a time, once a first piece alone got through. The first
+/// failure leaves the rest to the pass that follows, which keeps count and knows what stops it.
+/// A refusal that isn't just a busy service is returned: that pass sends nothing more.
 pub(super) async fn catch_up(
     recovery: &Recovery,
     (runtime, resolver, store, directory, session): (
@@ -239,14 +244,15 @@ pub(super) async fn catch_up(
     primary: &CaptureTarget,
     inherited: &[CaptureTarget],
     earliest_ms: u64,
-) {
+) -> Result<()> {
     let mut cursor = None;
+    let mut answered = false;
     loop {
         let Ok(chunks) = Recovery::chunks_after(directory.to_path_buf(), cursor).await else {
-            return;
+            return Ok(());
         };
         let Some(last) = chunks.last() else {
-            return;
+            return Ok(());
         };
         cursor = Some((last.capture_started_at, last.start_ms));
         let mut own: Vec<_> = chunks
@@ -257,7 +263,7 @@ pub(super) async fn catch_up(
                         .is_some_and(|target| target.transcript == primary.transcript)
             })
             .collect();
-        if at_once(own.len()) < 2
+        if at_once(own.len(), true) < 2
             || !matches!(
                 ensure_recovery_transcript_ready(runtime, store, session, primary).await,
                 Ok(TargetReady::Ready)
@@ -266,11 +272,94 @@ pub(super) async fn catch_up(
             continue;
         }
         while own.len() >= 2 {
-            let pair = own.drain(..2).collect();
-            let sent = send(recovery, store, session, primary, resolver, pair).await;
-            if sent.iter().any(|(_, result)| result.is_err()) {
-                return;
+            let next = own.drain(..if answered { 2 } else { 1 }).collect();
+            for (_, result) in send(recovery, store, session, primary, resolver, next).await {
+                if let Err(error) = result {
+                    return if is_refusal(&error) && !is_busy(&error) {
+                        Err(error)
+                    } else {
+                        Ok(())
+                    };
+                }
             }
+            answered = true;
         }
+    }
+}
+
+/// Recovery returns nothing when another run holds the note or it is locked: no words were
+/// added, so that is never "done".
+pub fn recovered_result(recovered: Option<InterruptedCapture>) -> Result<()> {
+    recovered.ok_or(ServiceError::Busy)?.result
+}
+
+const NOT_CATALOGUED: &str =
+    "The recording is saved, but Takeaway couldn't add it to this note. It will try again.";
+const CATALOG_ATTEMPTS: u32 = 3;
+
+/// Adds the finished recording to its note. The caller keeps the capture's marker on failure.
+pub(crate) async fn catalog_recorded(
+    runtime: &RuntimeHandle,
+    path: Option<PathBuf>,
+    session: SessionId,
+) -> Result<()> {
+    let Some(path) = path else {
+        return Ok(());
+    };
+    retried(|| {
+        crate::meeting::upload::catalog_session_audio_file(runtime, path.clone(), session.clone())
+    })
+    .await
+    .map_err(|error| {
+        tracing::warn!(session_id = %session.0, %error, "failed to catalog audio");
+        failure(NOT_CATALOGUED)
+    })
+}
+
+async fn retried<F>(mut attempt: impl FnMut() -> F) -> Result<()>
+where
+    F: std::future::Future<Output = Result<()>>,
+{
+    for tries in 1..CATALOG_ATTEMPTS {
+        if attempt().await.is_ok() {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500) * tries).await;
+    }
+    attempt().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_failed_catalogue_entry_is_tried_again_and_then_reported() {
+        let mut calls = 0;
+        let second = retried(|| {
+            calls += 1;
+            std::future::ready(if calls < 2 {
+                Err(ServiceError::Busy)
+            } else {
+                Ok(())
+            })
+        })
+        .await;
+        assert!(second.is_ok());
+        assert_eq!(calls, 2);
+
+        let mut calls = 0;
+        let never = retried(|| {
+            calls += 1;
+            std::future::ready(Err(ServiceError::Busy))
+        })
+        .await;
+        assert!(never.is_err());
+        assert_eq!(calls, CATALOG_ATTEMPTS);
+    }
+
+    #[test]
+    fn a_retry_that_found_the_note_busy_is_not_done() {
+        assert!(matches!(recovered_result(None), Err(ServiceError::Busy)));
     }
 }

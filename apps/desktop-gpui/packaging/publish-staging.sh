@@ -29,6 +29,7 @@ mkdir -p "$CACHE"
 build() (
 unset $SECRETS
 : "${TAKEAWAY_ISSUER_URL:?}" "${TAKEAWAY_API_URL:?}" "${STAGING_DOWNLOADS:?}"
+"$APP/packaging/check-api.sh" "$TAKEAWAY_API_URL"
 # The app's analytics key is a public project key that ships inside the app. Stopping here beats
 # shipping a build that silently sends no usage or error reports.
 [[ "${POSTHOG_API_KEY:-}" == phc_* ]] || { echo "POSTHOG_API_KEY is missing or not a phc_ project key. Add the POSTHOG_API_KEY secret to this environment." >&2; exit 1; }
@@ -64,7 +65,10 @@ echo "== Meeting helpers"
 (cd "$APP" && node packaging/prepare-meeting-helpers.mjs)
 
 echo "== App"
-(cd "$APP" && CARGO_TARGET_DIR="$CACHE/app" cargo build --locked --release)
+# Its messages name the build folders this run used; compiler warnings still reach the log.
+(cd "$APP" && CARGO_TARGET_DIR="$CACHE/app" cargo build --locked --release --message-format=json-render-diagnostics) \
+  > "$CACHE/app-build.json"
+python3 "$APP/packaging/release_checks.py" swift-pins "$ROOT" "$CACHE/app-build.json"
 # The app ships stripped; its dSYM turns crash reports back into names and lines.
 "$APP/packaging/archive-dsym.sh" "$CACHE/app/release/desktop-gpui" "$APP/target/dsym/Takeaway-Staging-$VERSION.dSYM.zip"
 )

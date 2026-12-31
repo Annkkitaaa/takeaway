@@ -23,7 +23,7 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  # On a push to staging: did the merged pull request already pass the five Mac lanes on this very tree? Then they
+  # On a push to staging: did the merged pull request already pass the Mac lanes on this very tree? Then they
   # skip (mac-proven). The staging deploy checks this again itself. Release builds are separate and always full.
   # On a push to main: is main's tree exactly the tree of a parent commit whose staging run passed, in full or proven?
   # If so the heavy lanes skip and the repo guard (history, commit messages, secrets) still runs. Any doubt says
@@ -59,6 +59,9 @@ jobs:
       - uses: ./.github/actions/pnpm_install
       - run: pnpm -F @takeaway/api typecheck
       - run: pnpm -F @takeaway/api test
+      - name: Repeat new and changed tests
+        if: github.event_name == 'pull_request'
+        run: python3 -I .github/scripts/repeat_new_tests.py api
 
   # Compare the full PR merge tree to its base, including both sides of renames.
   # Only skip known unrelated paths. Pushes, merge groups and unknown paths run both.
@@ -213,6 +216,23 @@ jobs:
           packages=$(python3 -I .github/scripts/portable_crates.py package)
           cargo test --config .github/ci-rust.toml --locked $packages
           cargo clippy --config .github/ci-rust.toml --locked --all-targets --no-deps $packages -- -D warnings
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then python3 -I .github/scripts/repeat_new_tests.py rust --config .github/ci-rust.toml --locked $packages; fi
+
+  # The same portable crates on Windows, so a Windows regression shows before the app is ported.
+  crates-windows:
+    needs: quick-crates
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - shell: bash
+        run: |
+          python -I .github/scripts/portable_crates.py check
+          packages=$(python -I .github/scripts/portable_crates.py package | tr -d '\r')
+          cargo test --config .github/ci-rust.toml --locked --no-fail-fast $packages
 
   quick-app:
     needs: [changes, identical]
@@ -226,12 +246,12 @@ jobs:
       - run: cargo fmt --all -- --check
         working-directory: apps/desktop-gpui
 
-  # Each workspace needs Apple frameworks and a different Rust toolchain. Run lint
-  # beside tests on separate runners. actions/cache keeps third-party dependencies only
+  # Each workspace needs Apple frameworks and a different Rust toolchain. GitHub often has no free Mac, so
+  # each workspace asks for one: tests, then lint. A failed step doesn't hide the next one's result, and
+  # still turns the job red. actions/cache keeps third-party dependencies only
   # (our crates are cleaned before the save) and falls back to the previous lockfile's cache.
-  # Deploy caches use separate staging-rust-v2 and production-rust keys.
+  # Deploy caches use separate staging-rust-v3 and production-rust keys.
   crates-checks:
-    name: crates-checks (${{ matrix.check }})
     needs: [quick-crates, identical]
     if: needs.identical.outputs.mac-proven != 'true'
     permissions:
@@ -243,13 +263,8 @@ jobs:
       SAVE_DEPS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/staging' }}
       RUST_CACHE_MANIFEST: ${{ github.workspace }}/Cargo.toml
       RUST_CACHE_TARGET: ${{ github.workspace }}/target
-    strategy:
-      fail-fast: false
-      matrix:
-        check: [test, clippy]
-        toolchain: [rust-toolchain.toml]
-        lockfile: [Cargo.lock]
-        workspaces: [.]
+      TOOLCHAIN: rust-toolchain.toml
+      LOCKFILE: Cargo.lock
     steps: &rust-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -276,18 +291,37 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             ~/Library/Caches/ort.pyke.io
-          key: ci-deps-v2-${{ github.job }}-${{ matrix.check }}-xcode-${{ steps.xcode.outputs.version }}-rust-${{ hashFiles(matrix.toolchain) }}-ci-rust-${{ hashFiles('.github/ci-rust.toml') }}-lock-${{ hashFiles(matrix.lockfile) }}-manifests-${{ hashFiles('**/Cargo.toml', '**/.cargo/config.toml') }}
+          key: ci-deps-v2-${{ github.job }}-xcode-${{ steps.xcode.outputs.version }}-rust-${{ hashFiles(env.TOOLCHAIN) }}-ci-rust-${{ hashFiles('.github/ci-rust.toml') }}-lock-${{ hashFiles(env.LOCKFILE) }}-manifests-${{ hashFiles('**/Cargo.toml', '**/.cargo/config.toml') }}
           restore-keys: |
-            ci-deps-v2-${{ github.job }}-${{ matrix.check }}-xcode-${{ steps.xcode.outputs.version }}-rust-${{ hashFiles(matrix.toolchain) }}-ci-rust-${{ hashFiles('.github/ci-rust.toml') }}-lock-
+            ci-deps-v2-${{ github.job }}-xcode-${{ steps.xcode.outputs.version }}-rust-${{ hashFiles(env.TOOLCHAIN) }}-ci-rust-${{ hashFiles('.github/ci-rust.toml') }}-lock-
       # The crates in .github/ci-portable-crates.txt run in crates-portable on Linux. The app workspace has none.
-      - if: matrix.check == 'clippy'
-        run: |
-          ex=$([ "${{ github.job }}" = crates-checks ] && python3 -I "$GITHUB_WORKSPACE/.github/scripts/portable_crates.py" exclude || true)
-          cargo clippy --config "$GITHUB_WORKSPACE/.github/ci-rust.toml" --locked --workspace $ex --all-targets --no-deps -- -D warnings
-      - if: matrix.check == 'test'
+      - name: Test
+        id: test
         run: |
           ex=$([ "${{ github.job }}" = crates-checks ] && python3 -I "$GITHUB_WORKSPACE/.github/scripts/portable_crates.py" exclude || true)
           cargo test --config "$GITHUB_WORKSPACE/.github/ci-rust.toml" --locked --workspace $ex
+          echo "ex=$ex" >> "$GITHUB_OUTPUT"
+      - name: Repeat new and changed tests
+        if: github.event_name == 'pull_request'
+        run: python3 -I "$GITHUB_WORKSPACE/.github/scripts/repeat_new_tests.py" rust --config "$GITHUB_WORKSPACE/.github/ci-rust.toml" --locked --workspace ${{ steps.test.outputs.ex }}
+      # The Swift tests need no Rust build, so they needn't wait for Clippy.
+      - parallel:
+          - name: Clippy
+            if: ${{ !cancelled() }}
+            env:
+              TAKEAWAY_SKIP_SWIFT: "1" # the test step above has built and linked the Swift helpers
+            run: |
+              ex=$([ "${{ github.job }}" = crates-checks ] && python3 -I "$GITHUB_WORKSPACE/.github/scripts/portable_crates.py" exclude || true)
+              cargo clippy --config "$GITHUB_WORKSPACE/.github/ci-rust.toml" --locked --workspace $ex --all-targets --no-deps -- -D warnings
+          # mac-native runs these when the app's job is skipped. test_bundle includes a Darwin-only native binary check.
+          - name: Swift tests
+            if: ${{ !cancelled() && github.job == 'app-checks' }}
+            working-directory: ${{ github.workspace }}
+            run: swift test --package-path tools/meeting-capture
+          - name: Bundle tests
+            if: ${{ !cancelled() && github.job == 'app-checks' }}
+            working-directory: ${{ github.workspace }}/apps/desktop-gpui/packaging
+            run: python3 -m unittest test_bundle
       # Our own crates change every commit; keeping their build output only bloats the cache.
       # A failed cleanup or an oversized target only skips the save. It never fails the check. A failed test still
       # saves: the dependencies it compiled are as good as after a pass.
@@ -298,19 +332,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          skip() { echo "::warning::Cache save skipped for ${{ github.job }} (${{ matrix.check }}): $1"; echo "Cache save skipped for ${{ github.job }} (${{ matrix.check }}): $1" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          skip() { echo "::warning::Cache save skipped for ${{ github.job }}: $1"; echo "Cache save skipped for ${{ github.job }}: $1" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
           rm -rf "$RUST_CACHE_TARGET/debug/incremental"
           python3 -I "$GITHUB_WORKSPACE/.github/scripts/clean_app_path_deps.py" "$RUST_CACHE_MANIFEST" || skip "cleaning our crates failed"
-          # shortcut: an estimate. About 3 to 1 compression puts 5 GB of target near 1.7 GB saved. Replace it
-          # with the measured size from the first cold staging run.
+          # shortcut: an estimate for tests and lint in one target. About 3 to 1 compression puts 8 GB near
+          # 2.7 GB saved. Replace it with the measured size from the first cold staging run.
           kb=$(du -sk "$RUST_CACHE_TARGET" | cut -f1)
           echo "target is $((kb / 1024)) MB" | tee -a "$GITHUB_STEP_SUMMARY"
-          [[ $kb -le $((5 * 1024 * 1024)) ]] || skip "target is over 5 GB"
+          [[ $kb -le $((8 * 1024 * 1024)) ]] || skip "target is over 8 GB"
           # The 10 GB cache pool is shared with the deploy caches, and GitHub evicts the least recently used entry.
           # Save only if the pool, with this job's older cache replaced by the new one (about a third of the target
           # once compressed, measured 1.7 GB for the largest), stays under 9.5 GB.
           used=$(gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" --jq .active_caches_size_in_bytes) || skip "cache usage unknown"
-          prefix="ci-deps-v2-${{ github.job }}-${{ matrix.check }}-"
+          prefix="ci-deps-v2-${{ github.job }}-"
           own=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?ref=$GITHUB_REF&key=$prefix&per_page=100" --jq '[.actions_caches[].size_in_bytes] | add // 0') || skip "cache listing unknown"
           # The new cache is about a third of the target once compressed; the job's older caches are deleted below,
           # right before the save, so the pool never holds both.
@@ -336,14 +370,13 @@ jobs:
           du -sh "$RUST_CACHE_TARGET" "$HOME/.cargo/registry" "$HOME/.cargo/git" "$HOME/Library/Caches/ort.pyke.io" 2>/dev/null || true
 
   app-checks:
-    name: app-checks (${{ matrix.check }})
     needs: [quick-app, identical]
     if: needs.identical.outputs.mac-proven != 'true'
     permissions:
       actions: write # delete this job's older caches and check the pool before a save
       contents: read
     runs-on: macos-15
-    timeout-minutes: 120
+    timeout-minutes: 150
     defaults:
       run:
         working-directory: apps/desktop-gpui
@@ -351,20 +384,14 @@ jobs:
       SAVE_DEPS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/staging' }}
       RUST_CACHE_MANIFEST: ${{ github.workspace }}/apps/desktop-gpui/Cargo.toml
       RUST_CACHE_TARGET: ${{ github.workspace }}/apps/desktop-gpui/target
-    strategy:
-      fail-fast: false
-      matrix:
-        check: [test, clippy]
-        toolchain: [apps/desktop-gpui/rust-toolchain.toml]
-        lockfile: [apps/desktop-gpui/Cargo.lock]
-        workspaces: [apps/desktop-gpui]
+      TOOLCHAIN: apps/desktop-gpui/rust-toolchain.toml
+      LOCKFILE: apps/desktop-gpui/Cargo.lock
     steps: *rust-steps
 
-  # After a staging push saved its caches, keep only the newest per job and check, so lockfile changes can't
-  # pile caches up and push the deploy caches out of the 10 GB pool. The only job with `actions: write`; it
+  # On a staging push keep only the newest cache of each kind, so old ones can't fill the 10 GB pool and stop the
+  # Mac jobs from saving. It runs at once, before they save, and also when they are skipped. The only job with `actions: write`; it
   # never runs for a pull request, and a failure here never fails the run (that would block the staging deploy).
   prune-ci-caches:
-    needs: [crates-checks, app-checks]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/staging' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -444,16 +471,17 @@ jobs:
           git diff --no-renames --unified=0 "$BASE_SHA" HEAD -- |
             "$dir/gitleaks" stdin --redact --ignore-gitleaks-allow
 
-  # test_bundle includes a Darwin-only native binary check.
+  # The Swift tests on their own small Mac job, only when the app's job, which runs them too, is skipped.
   mac-native:
     needs: [changes, identical]
-    if: needs.changes.outputs.docs-only != 'true' && needs.identical.outputs.same != 'true' && needs.identical.outputs.mac-proven != 'true'
-    runs-on: macos-26
+    if: needs.changes.outputs.docs-only != 'true' && needs.changes.outputs.skip-app == 'true' && needs.identical.outputs.same != 'true' && needs.identical.outputs.mac-proven != 'true'
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
       - run: swift test --package-path tools/meeting-capture
       - run: python3 -m unittest test_bundle
         working-directory: apps/desktop-gpui/packaging
@@ -479,8 +507,8 @@ jobs:
             ~/.cargo/git
             ~/Library/Caches/takeaway-staging-ci
             ~/Library/Caches/ort.pyke.io
-          key: staging-rust-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'apps/desktop-gpui/Cargo.lock', 'rust-toolchain.toml', 'apps/desktop-gpui/rust-toolchain.toml') }}
-          restore-keys: staging-rust-v2-${{ runner.os }}-
+          key: staging-rust-v3-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'apps/desktop-gpui/Cargo.lock', 'rust-toolchain.toml', 'apps/desktop-gpui/rust-toolchain.toml') }}
+          restore-keys: staging-rust-v3-${{ runner.os }}-
       - uses: ./.github/actions/dmg-size
         with:
           channel: ${{ (github.ref == 'refs/heads/main' || github.base_ref == 'main') && 'stable' || 'staging' }}
@@ -498,6 +526,7 @@ jobs:
       - dmg-size
       - quick-crates
       - crates-portable
+      - crates-windows
       - crates-checks
       - quick-app
       - app-checks
@@ -512,6 +541,7 @@ jobs:
           DMG: ${{ (github.event_name == 'pull_request' && needs.changes.outputs.size-relevant == 'true') && 'success' || 'skipped' }}
           CRATES: ${{ (needs.changes.outputs.skip-crates == 'true' || needs.identical.outputs.same == 'true') && 'skipped' || 'success' }}
           APP: ${{ (needs.changes.outputs.skip-app == 'true' || needs.identical.outputs.same == 'true') && 'skipped' || 'success' }}
+          NATIVE: ${{ (needs.changes.outputs.docs-only != 'true' && needs.changes.outputs.skip-app == 'true' && needs.identical.outputs.same != 'true') && 'success' || 'skipped' }}
           PROVEN: ${{ needs.identical.outputs.mac-proven == 'true' && 'skipped' || '' }}
         run: |
           test "${{ needs.changes.result }}" = success
@@ -519,10 +549,11 @@ jobs:
           test "${{ needs.docs-only.result }}" = "$DOCS"
           test "${{ needs.api-checks.result }}" = "$HEAVY"
           test "${{ needs.repo-guard.result }}" = "$GUARD"
-          test "${{ needs.mac-native.result }}" = "${PROVEN:-$HEAVY}"
+          test "${{ needs.mac-native.result }}" = "${PROVEN:-$NATIVE}"
           test "${{ needs.dmg-size.result }}" = "$DMG"
           test "${{ needs.quick-crates.result }}" = "$CRATES"
           test "${{ needs.crates-portable.result }}" = "$CRATES"
+          test "${{ needs.crates-windows.result }}" = "$CRATES"
           test "${{ needs.crates-checks.result }}" = "${PROVEN:-$CRATES}"
           test "${{ needs.quick-app.result }}" = "$APP"
           test "${{ needs.app-checks.result }}" = "${PROVEN:-$APP}"

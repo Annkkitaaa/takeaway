@@ -206,6 +206,7 @@ async fn provider_fixture() -> NetworkFixture {
     NetworkFixture { url, task }
 }
 mod account_audio;
+mod dictionary;
 mod long_meeting;
 mod stop_path;
 #[tokio::test]
@@ -1366,28 +1367,6 @@ async fn release_attempt_chunks_releases_current_past_a_full_page_of_inherited()
         .unwrap();
     // The current chunk is released even though 130 inherited chunks sort before it.
     assert!(!current_chunk.exists());
-    fixture.close().await;
-}
-
-#[tokio::test]
-async fn remove_delete_on_stop_clears_the_marker() {
-    let fixture = Fixture::new().await;
-    let directory =
-        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
-    std::fs::create_dir_all(&directory).unwrap();
-    let stop = directory.join(".delete-audio-on-stop");
-    std::fs::write(&stop, b"").unwrap();
-    assert!(
-        super::recovery::remove_delete_on_stop(directory.clone())
-            .await
-            .unwrap()
-    );
-    assert!(!stop.exists());
-    assert!(
-        !super::recovery::remove_delete_on_stop(directory)
-            .await
-            .unwrap()
-    );
     fixture.close().await;
 }
 
@@ -4394,8 +4373,8 @@ async fn startup_recovery_skips_a_busy_note_and_stops_a_note_whose_every_chunk_f
     assert!(reports[0].result.is_err());
     assert_eq!(
         attempts.load(std::sync::atomic::Ordering::SeqCst),
-        5,
-        "two go up together, then three in a row stop the note's loop"
+        4,
+        "one goes up alone, then three in a row stop the note's loop"
     );
     assert!((0..6).all(|minute| path(minute * 1_000).exists()));
     fixture.close().await;
