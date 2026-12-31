@@ -380,6 +380,12 @@ class MacJobTests(unittest.TestCase):
         self.assertIn("if: ${{ !cancelled() }}", found["cargo clippy "])
         for command in ("swift test ", "unittest test_bundle"):
             self.assertIn("if: ${{ !cancelled() && github.job == 'app-checks' }}", found[command])
+        # Lint doesn't need the Swift helpers. Everything else must build them.
+        self.assertEqual([c for c, step in found.items() if "TAKEAWAY_SKIP_SWIFT" in step], ["cargo clippy "])
+        root = Path(__file__).parent.parent
+        others = [f for f in [*root.glob("workflows/*.yml"), *root.glob("actions/*/action.y*ml")] if f.name != "ci.yml"]
+        self.assertFalse([f.name for f in others if "TAKEAWAY_SKIP_SWIFT" in f.read_text()])
+        self.assertEqual(self.yml.count("TAKEAWAY_SKIP_SWIFT"), 1)
         for command, step in found.items():
             with self.subTest(command=command):
                 self.assertNotIn("continue-on-error", step)
