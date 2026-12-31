@@ -380,6 +380,12 @@ class MacJobTests(unittest.TestCase):
         self.assertIn("if: ${{ !cancelled() }}", found["cargo clippy "])
         for command in ("swift test ", "unittest test_bundle"):
             self.assertIn("if: ${{ !cancelled() && github.job == 'app-checks' }}", found[command])
+        # Lint doesn't need the Swift helpers. Everything else must build them.
+        self.assertEqual([c for c, step in found.items() if "TAKEAWAY_SKIP_SWIFT" in step], ["cargo clippy "])
+        root = Path(__file__).parent.parent
+        others = [f for f in [*root.glob("workflows/*.yml"), *root.glob("actions/*/action.y*ml")] if f.name != "ci.yml"]
+        self.assertFalse([f.name for f in others if "TAKEAWAY_SKIP_SWIFT" in f.read_text()])
+        self.assertEqual(self.yml.count("TAKEAWAY_SKIP_SWIFT"), 1)
         for command, step in found.items():
             with self.subTest(command=command):
                 self.assertNotIn("continue-on-error", step)
@@ -447,6 +453,77 @@ class DocsOnlyTests(unittest.TestCase):
         self.assertEqual(yml.count("actions: write # delete this job"), 2)
 
 
+class SkipListTests(unittest.TestCase):
+    """Nothing Rust reads may sit on a list that skips the Rust checks. The lists come from the workflow itself."""
+
+    root = Path(__file__).parents[2]
+
+    @classmethod
+    def git(cls, *args):
+        return set(subprocess.check_output(["git", "-C", cls.root, "ls-files", "-z", *args], text=True).split("\0")) - {""}
+
+    def skipped(self):
+        """The files that alone skip the crate jobs, and those that alone skip the app job."""
+        yml = (self.root / ".github/workflows/ci.yml").read_text()
+        lists = {n: re.findall(r"':\([^']+'", re.search(rf"{n}=\((.*?)\)\n", yml, re.S).group(1)) for n in ("unrelated", "root_only")}
+        unrelated, root_only = ([spec.strip("'") for spec in lists[n]] for n in ("unrelated", "root_only"))
+        self.assertTrue(unrelated and root_only)
+        lock = (self.root / "apps/desktop-gpui/Cargo.lock").read_text()
+        optional = re.search(r"for crate in ([a-z -]+); do\n +if grep -Fxq", yml).group(1).split()
+        root_only += [f":(exclude)crates/{c}/src" for c in optional if f'name = "{c}"\n' not in lock]
+        every = self.git()
+        crates = every - self.git("--", ".", *unrelated, ":(exclude)apps/desktop-gpui") - self.git("apps/desktop-gpui/packaging/config")
+        return crates, every - self.git("--", ".", *unrelated, *root_only), lock
+
+    @staticmethod
+    def reads(file, text, crate):
+        """Every path a string in this file could name: from the file, from its crate and from the repo's root."""
+        text = re.sub(r"(?m)^\s*//.*$", "", text).replace("{}", "")
+        text = re.sub(r'"\)\s*\.join\("', "/", text)
+        for literal in re.findall(r'"([^"\n]*[/.][^"\n]*)"', text):
+            # A bare name such as README.md is nearly always a file in a test's own folder, not the repo's.
+            for base in (os.path.dirname(file), crate, "") if "/" in literal else (os.path.dirname(file), crate):
+                yield os.path.normpath(os.path.join(base, literal.lstrip("/")))
+
+    def found(self, files, skipped):
+        folders = {str(f) for path in skipped for f in Path(path).parents} - {"."}
+        kept = {str(f) for path in self.git() - skipped for f in Path(path).parents}
+        watched = skipped | (folders - kept)
+        out = set()
+        for file in files:
+            crate = next(str(p) for p in Path(file).parents if (self.root / p / "Cargo.toml").is_file())
+            out |= {(file, path) for path in self.reads(file, (self.root / file).read_text(), crate) if path in watched}
+        return out
+
+    def test_no_rust_file_reads_a_path_that_skips_its_job(self):
+        crates, app, lock = self.skipped()
+        rust = self.git("*.rs", "*Cargo.toml")
+        own = {f for f in rust if f.startswith("apps/desktop-gpui/")}
+        shared = {f for f in rust if f.startswith("crates/") and f'name = "{f.split("/")[1]}"\n' in lock}
+        self.assertTrue(own and shared)
+        self.assertEqual(self.found(rust - own, crates), set())
+        self.assertEqual(self.found(own | shared, app), set())
+        # The docs-only list skips both jobs, so no file Rust reads may be on it either.
+        docs = {path for path in self.git("*.md", "*.mdx") if DocsOnlyTests.docs_only([path])}
+        self.assertTrue(docs)
+        self.assertEqual(self.found(rust, docs), set())
+
+    def test_a_new_read_of_a_skipped_path_is_caught(self):
+        for text in ('include_str!("../../../docs/api.md")', 'concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/guides/start.md")',
+                     'root.join("apps/takeaway-api/src/index.ts")', 'root.join("docs")\n.join("api.md")',
+                     'format!("{}/../../docs/api.md", root)', 'dep = { path = "../../tools/repo-guard" }'):
+            with self.subTest(text=text):
+                crates, app, _ = self.skipped()
+                read = set(self.reads("crates/hooks/src/lib.rs", text, "crates/hooks"))
+                self.assertTrue(read & crates or read & {str(f) for p in crates for f in Path(p).parents})
+
+    def test_a_comment_or_a_bare_name_is_no_read(self):
+        crates, _, _ = self.skipped()
+        for text in ('    // see "docs/api.md"', 'folder.join("README.md")'):
+            with self.subTest(text=text):
+                self.assertFalse(set(self.reads("crates/hooks/src/lib.rs", text, "crates/hooks")) & crates)
+
+
 class ShallowBaseTests(unittest.TestCase):
     """The paths step fetches the base commit when the shallow checkout does not have it."""
 
@@ -506,8 +583,9 @@ class ProductionTagTests(unittest.TestCase):
 class CleanTests(unittest.TestCase):
     repo = Path("/repo")
 
-    def package(self, name, where):
-        return {"name": name, "manifest_path": f"{where}/{name}/Cargo.toml"}
+    def package(self, name, where, *tests):
+        targets = [{"name": name, "kind": ["lib"]}, *({"name": test, "kind": ["test"]} for test in tests)]
+        return {"name": name, "manifest_path": f"{where}/{name}/Cargo.toml", "targets": targets}
 
     def test_names_only_the_repo_owned_packages(self):
         meta = {"packages": [self.package("data", "/repo/crates"), self.package("serde", "/home/.cargo/registry")]}
@@ -515,6 +593,11 @@ class CleanTests(unittest.TestCase):
 
     def test_a_name_shared_with_a_dependency_is_refused(self):
         meta = {"packages": [self.package("data", "/repo/crates"), self.package("data", "/home/.cargo/registry")]}
+        with self.assertRaises(SystemExit):
+            clean_app_path_deps.own_package_names(meta, self.repo)
+
+    def test_a_test_named_like_a_dependency_is_refused(self):
+        meta = {"packages": [self.package("data", "/repo/crates", "image"), self.package("image", "/home/.cargo/registry")]}
         with self.assertRaises(SystemExit):
             clean_app_path_deps.own_package_names(meta, self.repo)
 
