@@ -14,6 +14,8 @@ use crate::batch::TARGET_SAMPLE_RATE;
 use super::super::{BatchParams, BatchRunOutput};
 use super::*;
 
+mod refused_key;
+
 #[derive(Clone, Default)]
 struct HangingHttpAdapter;
 
@@ -1489,6 +1491,8 @@ struct NamingProxy {
 async fn naming_proxy(
     State(state): State<NamingProxy>,
     headers: axum::http::HeaderMap,
+    // Read whole, as a server does, so the client never writes into a closed socket.
+    _body: axum::body::Bytes,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
     let first = {

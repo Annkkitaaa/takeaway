@@ -258,6 +258,11 @@ fn patch_parakeet_streaming_offline_mode(swift_build_dir: &Path) {
 fn main() {
     #[cfg(target_os = "macos")]
     {
+        // Lint never links, so CI's Clippy step skips this slow build. A real build without it fails to link.
+        println!("cargo:rerun-if-env-changed=TAKEAWAY_SKIP_SWIFT");
+        if std::env::var_os("TAKEAWAY_SKIP_SWIFT").is_some() {
+            return;
+        }
         if !target_is_macos_apple_silicon() {
             println!(
                 "cargo:warning=Soniqo speech-swift linking is only available on macOS Apple Silicon"

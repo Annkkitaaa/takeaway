@@ -14,8 +14,8 @@ use uuid::Uuid;
 
 use crate::{
     CancellationToken, DocumentId, DocumentSnapshot, DocumentWatchEvent, LibraryPage, LibraryQuery,
-    MAX_DOCUMENT_BYTES, OpenSession, RenameSession, Reply, Result, RuntimeHandle, SaveDocument,
-    ServiceError, Services, SessionId, SessionSummary, types::failure,
+    OpenSession, RenameSession, Reply, Result, RuntimeHandle, SaveDocument, ServiceError, Services,
+    SessionId, SessionSummary, types::failure,
 };
 
 const PAGE_STRIDE: u32 = 256;
@@ -564,48 +564,18 @@ impl RuntimeHandle {
     }
 
     fn write_document(&self, input: SaveDocument, keep: bool) -> Result<Reply<DocumentSnapshot>> {
-        if input.body.len() > MAX_DOCUMENT_BYTES {
-            return Err(ServiceError::Unsupported(
-                "Document exceeds the 16 MiB save limit; original preserved.".into(),
-            ));
-        }
+        takeaway_db_app::check_document_size(&input.body).map_err(map_save_error)?;
         self.submit(move |services| async move {
-            // Markdown notes are decoded for editing and the edit is stored as ProseMirror JSON.
-            if !matches!(input.base.body_format.as_ref(), "prosemirror_json" | "markdown") {
-                return Err(ServiceError::Unsupported("Document format is read-only.".into()));
-            }
-            let body: serde_json::Value = serde_json::from_str(&input.body).map_err(failure)?;
-            if body.get("type").and_then(serde_json::Value::as_str) != Some("doc") {
-                return Err(ServiceError::Unsupported("Expected a ProseMirror doc root.".into()));
-            }
-            if input.base.is_unsaved() {
-                // A memo upsert restricted so it can only create: a live memo that
-                // appeared meanwhile (or a document of another session with this id) is a
-                // conflict, never overwritten.
-                let row = services.executor.execute(
-                    "INSERT INTO session_documents (id, session_id, kind, body_format, body, created_by, updated_by) SELECT ?, id, 'note', 'prosemirror_json', ?, owner_user_id, owner_user_id FROM sessions WHERE id = ? AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM session_documents WHERE session_id = sessions.id AND kind = 'note' AND deleted_at IS NULL) ON CONFLICT(id) DO UPDATE SET kind = 'note', body_format = excluded.body_format, body = excluded.body, updated_by = excluded.updated_by, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), deleted_at = NULL WHERE session_documents.deleted_at IS NOT NULL AND session_documents.session_id = excluded.session_id RETURNING id, session_id, body_format, body, updated_at".into(),
-                    vec![json!(input.base.id), json!(input.body), json!(input.base.session_id)],
-                ).await.map_err(failure)?.into_iter().next().ok_or(ServiceError::Conflict)?;
-                let mut snapshot: DocumentSnapshot =
-                    serde_json::from_value(row).map_err(failure)?;
-                snapshot.observed_seq =
-                    Some(services.observe_document(&snapshot.id, &snapshot.session_id));
-                return Ok(snapshot);
-            }
-            if keep {
-                services.executor.execute(
-                    "INSERT INTO session_document_versions (id, document_id, session_id, body_format, body, source) SELECT lower(hex(randomblob(16))), id, session_id, body_format, body, 'local' FROM session_documents WHERE id = ? AND session_id = ? AND body = ? AND body_format = ? AND updated_at = ? AND deleted_at IS NULL AND body <> '' AND body <> ? AND NOT EXISTS (SELECT 1 FROM session_document_versions AS kept WHERE kept.document_id = session_documents.id AND kept.body = session_documents.body)".into(),
-                    vec![json!(input.base.id), json!(input.base.session_id), json!(input.base.body), json!(input.base.body_format), json!(input.base.updated_at), json!(input.body)],
-                ).await.map_err(failure)?;
-                services.executor.execute(
-                    "DELETE FROM session_document_versions WHERE document_id = ?1 AND id NOT IN (SELECT id FROM session_document_versions WHERE document_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 50)".into(),
-                    vec![json!(input.base.id)],
-                ).await.map_err(failure)?;
-            }
-            let row = services.executor.execute(
-                "UPDATE session_documents SET body = ?, body_format = 'prosemirror_json', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND session_id = ? AND body = ? AND body_format = ? AND updated_at = ? AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM sessions WHERE id = session_documents.session_id AND deleted_at IS NULL) RETURNING id, session_id, body_format, body, updated_at".into(),
-                vec![json!(input.body), json!(input.base.id), json!(input.base.session_id), json!(input.base.body), json!(input.base.body_format), json!(input.base.updated_at)],
-            ).await.map_err(failure)?.into_iter().next().ok_or(ServiceError::Conflict)?;
+            let base = takeaway_db_app::DocumentBase {
+                id: &input.base.id.0,
+                session_id: &input.base.session_id.0,
+                body_format: &input.base.body_format,
+                body: &input.base.body,
+                updated_at: &input.base.updated_at,
+            };
+            let row = takeaway_db_app::save_document(&services.executor, base, &input.body, keep)
+                .await
+                .map_err(map_save_error)?;
             let mut snapshot: DocumentSnapshot = serde_json::from_value(row).map_err(failure)?;
             snapshot.observed_seq =
                 Some(services.observe_document(&snapshot.id, &snapshot.session_id));
@@ -652,6 +622,16 @@ async fn load_document_observation_inner(
                 observed_seq: Some(seq),
             })
         }
+    }
+}
+
+fn map_save_error(error: takeaway_db_app::SaveDocumentError) -> ServiceError {
+    match error {
+        takeaway_db_app::SaveDocumentError::Unsupported(reason) => {
+            ServiceError::Unsupported(reason.into())
+        }
+        takeaway_db_app::SaveDocumentError::Conflict => ServiceError::Conflict,
+        error => failure(error),
     }
 }
 
@@ -735,6 +715,111 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn sql(
+        runtime: &crate::RuntimeHandle,
+        query: String,
+        params: Vec<serde_json::Value>,
+    ) -> Vec<serde_json::Value> {
+        runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(query, params)
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    }
+
+    /// Ticked, unticked, re-synced and doubled events, in a library as 1.0.5 has it today.
+    #[tokio::test]
+    async fn an_older_library_migrates_and_the_list_looks_events_up_by_tracking_id() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = crate::Profile {
+            database: directory.path().join("library.sqlite"),
+        };
+        let (runtime, ready) = crate::RuntimeHandle::start(profile.clone()).unwrap();
+        ready.receive().await.unwrap();
+        sql(
+            &runtime,
+            "DROP INDEX IF EXISTS idx_events_calendar_tracking".into(),
+            vec![],
+        )
+        .await;
+        sql(
+            &runtime,
+            "DELETE FROM _sqlx_migrations WHERE version = 20261224000100".into(),
+            vec![],
+        )
+        .await;
+        // id, calendar, tracking id, start, deleted
+        for (id, calendar, tracking, day, deleted) in [
+            ("ticked", "c", "t1", "01", false),
+            ("unticked", "c", "t2", "02", true),
+            ("resynced-old", "c", "t3", "03", true),
+            ("resynced-new", "c", "t3", "04", false),
+            ("twice-late", "c", "t4", "09", false),
+            ("twice-early", "c", "t4", "05", false),
+            ("no-calendar", "", "t5", "06", false),
+        ] {
+            let deleted = if deleted {
+                "'2026-03-30T00:00:00Z'"
+            } else {
+                "NULL"
+            };
+            sql(&runtime, format!("INSERT INTO events(id,calendar_id,tracking_id_event,started_at,deleted_at) VALUES ('{id}','{calendar}','{tracking}','2026-03-{day}T10:00:00Z',{deleted})"), vec![]).await;
+        }
+        // note, direct link, saved calendar (empty: none saved), tracking id
+        for (note, link, calendar, tracking) in [
+            ("a", "ticked", "c", "t1"),
+            ("b", "unticked", "c", "t2"),
+            ("c", "resynced-old", "c", "t3"),
+            ("d", "gone", "c", "t4"),
+            ("e", "gone", "", "t5"),
+        ] {
+            let calendar = if calendar.is_empty() {
+                String::new()
+            } else {
+                format!("\"calendar_id\":\"{calendar}\",")
+            };
+            sql(&runtime, format!("INSERT INTO sessions(id,title,event_id,event_json,created_at) VALUES ('{note}','{note}','{link}','{{{calendar}\"tracking_id\":\"{tracking}\",\"started_at\":\"2026-02-01T10:00:00Z\"}}','2026-01-01T00:00:00Z')"), vec![]).await;
+        }
+        let query = library_sql(SEARCH_FILTER, false);
+        let params = vec!["".into(), 100.into(), 0.into()];
+        let before = sql(&runtime, query.clone(), params.clone()).await;
+        let mut starts: Vec<(String, String)> = before
+            .iter()
+            .map(|row| {
+                let text = |key: &str| row[key].as_str().unwrap().to_owned();
+                (text("id"), text("event_start")[..10].to_owned())
+            })
+            .collect();
+        starts.sort();
+        let expected = [
+            ("a", "2026-03-01"),
+            ("b", "2026-02-01"),
+            ("c", "2026-03-04"),
+            ("d", "2026-03-05"),
+            ("e", "2026-03-06"),
+        ]
+        .map(|(note, day)| (note.to_owned(), day.to_owned()));
+        assert_eq!(starts, expected);
+        runtime.shutdown().await.unwrap();
+
+        let (runtime, ready) = crate::RuntimeHandle::start(profile).unwrap();
+        ready.receive().await.unwrap();
+        assert_eq!(sql(&runtime, query.clone(), params.clone()).await, before);
+        let plan = sql(&runtime, format!("EXPLAIN QUERY PLAN {query}"), params).await;
+        assert!(
+            format!("{plan:?}").contains("idx_events_calendar_tracking"),
+            "{plan:#?}"
+        );
+        runtime.shutdown().await.unwrap();
+    }
 
     #[test]
     fn posix_tags_sort_by_case_and_accent_order() {

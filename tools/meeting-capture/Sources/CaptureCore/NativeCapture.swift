@@ -419,6 +419,16 @@ extension EventLine {
   }
 }
 
+/// The call is heard before the microphone is waited for: settling takes a second, or several with
+/// a headset that is switching, and the other person is already talking.
+@MainActor
+func startTracks(
+  callAudio: @MainActor () -> Void, microphone: @MainActor () async throws -> Void
+) async throws {
+  callAudio()
+  try await microphone()
+}
+
 @MainActor
 public final class NativeCapture {
   private let callAudio: CallAudio
@@ -499,9 +509,12 @@ public final class NativeCapture {
     let voiceMicrophone = VoiceMicrophone(processing: microphoneProcessing)
     let callAudio = CallAudio(scope: scope, output: output)
     do {
-      try await voiceMicrophone.start(deviceUID: microphone.uniqueID, output: output)
-      // The first tap asks macOS for System Audio Recording, never Screen Recording.
-      callAudio.start()
+      try await startTracks(
+        // The first tap asks macOS for System Audio Recording, never Screen Recording.
+        callAudio: callAudio.start,
+        microphone: {
+          try await voiceMicrophone.start(deviceUID: microphone.uniqueID, output: output)
+        })
       return NativeCapture(
         callAudio: callAudio, output: output, voiceMicrophone: voiceMicrophone,
         processing: microphoneProcessing, microphone: microphone)

@@ -207,6 +207,7 @@ pub struct MenuItem {
     label: SharedString,
     disabled: bool,
     separator: bool,
+    destructive: bool,
 }
 
 impl MenuItem {
@@ -215,6 +216,14 @@ impl MenuItem {
             label: label.into(),
             disabled: false,
             separator: false,
+            destructive: false,
+        }
+    }
+
+    pub fn delete(label: impl Into<SharedString>) -> Self {
+        Self {
+            destructive: true,
+            ..Self::new(label)
         }
     }
 
@@ -273,6 +282,9 @@ pub fn context_menu(
                                     .flex()
                                     .items_center()
                                     .text_sm()
+                                    .when(item.destructive, |row| {
+                                        row.text_color(colors.destructive)
+                                    })
                                     .map(|row| {
                                         if item.disabled {
                                             row.opacity(0.5)
@@ -1316,8 +1328,7 @@ impl Render for CalendarSidebar {
             .overflow_hidden()
             .pb_2()
             .child(
-                div()
-                    .h(px(crate::zoom::TOP_BAR))
+                crate::zoom::top_bar(div(), cx)
                     .flex_shrink_0()
                     .flex()
                     .items_start()

@@ -3,6 +3,7 @@
 use chrono::{DateTime, Datelike, NaiveDate, TimeDelta, Utc};
 use chrono_tz::Tz;
 use gpui::{AnyElement, App, Context, FontWeight, Hsla, SharedString, Window, div, prelude::*, px};
+use std::sync::Arc;
 
 use super::{
     shell::WorkspaceView,
@@ -152,7 +153,8 @@ impl WorkspaceView {
                 .child(label.text)
         };
         let meetings = crate::i18n::t_resolved("Meetings", cx);
-        let body = if self.show_first_use(cx) {
+        // The card has its own condition: setup's welcome note means the library is never empty.
+        let body = if self.getting_started.is_none() && self.show_first_use(cx) {
             self.first_use_home(&colors, cx)
         } else {
             div()
@@ -162,6 +164,7 @@ impl WorkspaceView {
                 .flex()
                 .flex_col()
                 .gap_6()
+                .children(self.getting_started_card(window, cx))
                 .children(self.coming_up(window, cx))
                 .child(
                     div()
@@ -206,9 +209,8 @@ impl WorkspaceView {
             .flex()
             .flex_col()
             .child(
-                div()
+                crate::zoom::top_bar(div(), cx)
                     .flex_none()
-                    .h(px(crate::zoom::TOP_BAR))
                     .px_4()
                     .flex()
                     .items_center()
@@ -387,6 +389,7 @@ impl WorkspaceView {
             )
         };
         let title = crate::i18n::t_resolved("Coming up", cx);
+        let in_card = self.getting_started_meeting(cx);
         let mut rows = Vec::new();
         for day in &days {
             for (index, event) in day.events.iter().enumerate() {
@@ -494,16 +497,10 @@ impl WorkspaceView {
                                         }),
                                 ),
                         )
-                        .when(startable(event, now), |row| {
-                            row.child(Self::home_button(
-                                SharedString::from(format!("home-start-{}", event.id)),
-                                crate::i18n::t_resolved("Start now", cx).text,
-                                true,
-                                move |this, _, cx| this.open_event(id.clone(), true, cx),
-                                window,
-                                cx,
-                            ))
-                        }),
+                        .children(
+                            (startable(event, now) && in_card.as_ref() != Some(&event.id))
+                                .then(|| Self::start_now_button(id, window, cx)),
+                        ),
                 );
             }
         }
@@ -565,7 +562,19 @@ impl WorkspaceView {
         )
     }
 
-    fn home_button(
+    fn start_now_button(id: Arc<str>, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        Self::home_button(
+            SharedString::from(format!("home-start-{id}")),
+            crate::i18n::t_resolved("Start now", cx).text,
+            true,
+            move |this, _, cx| this.open_event(id.clone(), true, cx),
+            window,
+            cx,
+        )
+        .into_any_element()
+    }
+
+    pub(super) fn home_button(
         id: impl Into<gpui::ElementId>,
         label: impl Into<SharedString>,
         primary: bool,

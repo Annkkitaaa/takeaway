@@ -1,10 +1,14 @@
 pub(super) mod brief;
+mod controls;
 mod details;
 mod event_contacts;
 mod export_modal;
+mod follow_up;
 mod meeting_info;
 pub(super) mod meeting_records;
 mod memo;
+mod skeleton;
+mod slack_preview;
 mod summary;
 mod versions;
 
@@ -14,6 +18,7 @@ pub(crate) use meeting_info::description as event_description;
 pub(crate) use meeting_info::description_links as event_description_links;
 pub(crate) use summary::{SummaryEvent, SummaryJobs};
 
+use skeleton::loading_skeleton;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -65,10 +70,13 @@ use crate::{
         theme::{Theme, radius, theme},
     },
 };
+use controls::fit_tab;
 use export_modal::{ExportEvent, ExportModal};
 use meeting_info::{MeetingInfo, MeetingInfoEvent};
 
 pub struct NoteView {
+    /// Share opens by itself once this note shows.
+    share_on_open: Option<SessionId>,
     runtime: RuntimeHandle,
     title: Entity<TextInput>,
     current: Option<Arc<OpenSession>>,
@@ -116,7 +124,7 @@ pub struct NoteView {
     /// The note whose details watch started while it was locked, so it read no bodies; a
     /// render after the reveal restarts it.
     details_gated: Option<SessionId>,
-    compact_folder: bool,
+    compact_header: bool,
     model: Option<summary::ModelState>,
     picker: Option<summary::TemplatePicker>,
     templates: Arc<Library>,
@@ -137,6 +145,8 @@ pub struct NoteView {
     /// The open "Meeting info" submenu.
     meeting_info: Option<(Entity<MeetingInfo>, Subscription)>,
     export: Option<(Entity<ExportModal>, Subscription)>,
+    slack: Option<(Entity<slack_preview::SlackPreview>, Subscription)>,
+    share: follow_up::Share,
     /// A note view tab's right-click menu, under the tab.
     tab_menu: Option<(Point<Pixels>, TabMenu)>,
     /// The active tab's window bounds, measured each paint, so its menu opens below it.
@@ -175,11 +185,21 @@ struct SummaryEditor {
     _subscriptions: [Subscription; 3],
 }
 
+impl SummaryEditor {
+    /// Opened before the note had a name, which would stay as its first line.
+    fn named_since(&self, title: &str, cx: &gpui::App) -> bool {
+        let unnamed = crate::i18n::t_resolved("Untitled note", cx).text;
+        let is_unnamed = |name: &str| name == "Untitled note" || name == &*unnamed;
+        self.heading.as_deref().is_some_and(is_unnamed) && !is_unnamed(title)
+    }
+}
+
 /// The right-click menus of the active Memos and Summary tabs.
 #[derive(Clone, Debug, PartialEq)]
 enum TabMenu {
     Memo,
     Summary(Arc<str>),
+    Share,
 }
 
 impl EventEmitter<WorkspaceEvent> for NoteView {}
@@ -400,6 +420,7 @@ enum MenuAction {
     AlwaysOnTop,
     Delete,
     Lock,
+    Share(&'static str),
 }
 
 struct MenuItem {
@@ -583,6 +604,7 @@ impl NoteView {
             },
         );
         Self {
+            share_on_open: None,
             runtime,
             title,
             current: None,
@@ -615,7 +637,7 @@ impl NoteView {
             transcript: None,
             details_task: None,
             details_gated: None,
-            compact_folder: false,
+            compact_header: false,
             model: None,
             picker: None,
             templates: Arc::default(),
@@ -632,6 +654,8 @@ impl NoteView {
             always_on_top: None,
             meeting_info: None,
             export: None,
+            slack: None,
+            share: follow_up::Share::new(cx),
             tab_menu: None,
             active_tab: Default::default(),
             pending_edits,
@@ -926,6 +950,7 @@ impl NoteView {
         self.folder_open = false;
         self.meeting_info = None;
         self.export = None;
+        self.slack = None;
         self.tab_menu = None;
         self.details = Details::default();
         self.details_task = None;
@@ -1019,14 +1044,19 @@ impl NoteView {
     }
 
     pub fn open(&mut self, id: SessionId, cx: &mut Context<Self>) {
+        if self.share_on_open.as_ref() != Some(&id) {
+            self.share_on_open = None;
+        }
         if self.has_unsaved_title(cx) {
             self.message = "Save or restore your title before changing notes.".into();
             cx.notify();
+            self.share_on_open = None;
             return;
         }
         if self.has_unsaved_summary(cx) {
             self.message = "Save or restore your summary edits before changing notes.".into();
             cx.notify();
+            self.share_on_open = None;
             return;
         }
         self.cancellation.cancel();
@@ -1049,6 +1079,7 @@ impl NoteView {
                 match result {
                     Ok(session) => {
                         if this.has_unsaved_title(cx) || this.has_unsaved_summary(cx) {
+                            this.share_on_open = None;
                             this.message =
                                 "The note changed while opening another. Save or restore it first."
                                     .into();
@@ -1059,6 +1090,7 @@ impl NoteView {
                         }
                     }
                     Err(error) => {
+                        this.share_on_open = None;
                         this.message = error.to_string();
                         cx.emit(NoteEvent::Failed);
                         cx.notify();
@@ -1564,6 +1596,7 @@ impl NoteView {
         .disabled(self.always_on_top.is_none());
         always_on_top.checked = self.always_on_top == Some(true);
         menu_rows(vec![
+            self.share_rows(cx),
             vec![
                 MenuItem::new(
                     MeetingInfo,
@@ -1833,6 +1866,7 @@ impl NoteView {
 
     fn tab_menu_items(&self, menu: &TabMenu, cx: &gpui::App) -> Vec<(&'static str, bool, bool)> {
         match menu {
+            TabMenu::Share => self.share_items(cx),
             TabMenu::Memo => {
                 let (body, format) = &self.details.memo;
                 vec![("Copy", stored_markdown(body, format).is_empty(), false)]
@@ -1842,12 +1876,12 @@ impl NoteView {
                     .current
                     .as_ref()
                     .zip(summary::SummaryJobs::try_global(cx))
-                    .and_then(|(session, jobs)| {
+                    .is_some_and(|(session, jobs)| {
                         jobs.read(cx)
                             .job(&session.summary.id)
-                            .map(|job| (job.shows(id), job.running()))
-                    })
-                    .is_some_and(|(shows, running)| shows && running);
+                            .is_some_and(|job| job.shows(id) && job.running())
+                    });
+                let blocked = generating || self.waits_offline(cx);
                 let empty = self
                     .details
                     .summaries
@@ -1860,7 +1894,7 @@ impl NoteView {
                     NoteTab::Summary(id) => Some(id),
                     _ => None,
                 });
-                let mut items = vec![("Copy", empty, false), ("Regenerate", generating, false)];
+                let mut items = vec![("Copy", empty, false), ("Regenerate", blocked, false)];
                 if primary.as_ref() != Some(id) {
                     items.push(("Remove", generating, true));
                 }
@@ -1869,7 +1903,13 @@ impl NoteView {
         }
     }
 
-    fn choose_tab_menu(&mut self, menu: TabMenu, label: &str, cx: &mut Context<Self>) {
+    fn choose_tab_menu(
+        &mut self,
+        menu: TabMenu,
+        label: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.tab_menu = None;
         match (menu, label) {
             (TabMenu::Memo, "Copy") => {
@@ -1891,6 +1931,7 @@ impl NoteView {
             }
             (TabMenu::Summary(_), "Regenerate") => self.regenerate(cx),
             (TabMenu::Summary(id), "Remove") => self.remove_summary(id, cx),
+            (TabMenu::Share, label) => self.choose_share(label, window, cx),
             _ => {}
         }
         cx.notify();
@@ -2083,6 +2124,7 @@ impl NoteView {
                 Uploads::global(cx).update(cx, |uploads, cx| uploads.show_audio(id, cx));
             }
             MenuAction::Export => self.open_export(window, cx),
+            MenuAction::Share(label) => self.choose_share(label, window, cx),
             MenuAction::OpenWindow => cx.emit(NoteEvent::Request(OpenNote::Window(id))),
             MenuAction::FloatingPanel => cx.emit(NoteEvent::OpenFloatingPanel),
             MenuAction::VersionHistory => self.open_history(window, cx),
@@ -2223,7 +2265,9 @@ impl NoteView {
         let editor = match self.summary_editors.get(&document.id) {
             Some(summary)
                 if summary.editor.read(cx).is_dirty()
-                    || summary.editor.read(cx).init.document.updated_at >= document.updated_at =>
+                    || (summary.editor.read(cx).init.document.updated_at
+                        >= document.updated_at
+                        && !summary.named_since(&title, cx)) =>
             {
                 summary.editor.clone()
             }
@@ -2437,7 +2481,7 @@ impl NoteView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let folder = self.details.folder.clone();
-        let compact = self.compact_folder;
+        let compact = self.compact_header;
         let open = self.folder_open;
         let glyph = self.details.folder_icon.clone();
         div()
@@ -2592,7 +2636,7 @@ impl NoteView {
             .a11y_group(gpui::Role::TabList, views_label.text)
             .a11y_language(views_label.locale)
             .flex()
-            .flex_shrink_0()
+            .min_w_0()
             .h(px(32.))
             .p(px(3.))
             .gap(px(2.))
@@ -2699,11 +2743,11 @@ impl NoteView {
                         view.aria_expanded(self.picker.is_some())
                     })
                     .h(px(26.))
-                    .px(px(12.))
+                    .px(px(if self.compact_header { 6. } else { 12. }))
                     .gap(px(6.))
                     .rounded(radius::CONTROL)
                     .flex()
-                    .flex_shrink_0()
+                    .map(|view| fit_tab(view, tab))
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
@@ -2750,7 +2794,7 @@ impl NoteView {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         // The active summary tab opens the template picker.
                         if active && summary_tab {
-                            if !generating && this.picker.is_none() {
+                            if !generating && this.picker.is_none() && !this.waits_offline(cx) {
                                 this.open_picker(window, cx);
                             }
                         } else if active && editable_transcript {
@@ -2796,7 +2840,7 @@ impl NoteView {
                             .text_size(px(13.))
                             .line_height(px(18.))
                             .when(active, |label| label.font_weight(crate::ui::theme::MEDIUM))
-                            .child(label),
+                            .child(self.tab_label(tab, label, cx)),
                     )
                     // The transcript edit toggle: a pencil, a check while editing.
                     .when(active && editable_transcript, |view| {
@@ -3016,111 +3060,6 @@ impl NoteView {
         })
     }
 
-    /// Pause while recording; swaps to the primary Resume button while paused.
-    fn pause_button(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let paused = self.live_paused(cx);
-        let pending = self.pause_pending;
-        let control = crate::i18n::t_resolved(if paused { "Resume" } else { "Pause" }, cx);
-        let icon_path = if paused {
-            "meeting/PlayIcon.svg"
-        } else {
-            "meeting/PauseIcon.svg"
-        };
-        let icon_color = if paused {
-            colors.primary_foreground
-        } else {
-            colors.foreground
-        };
-        div()
-            .id("pause-note")
-            .ml_1()
-            .h(px(28.))
-            .pl(px(8.))
-            .pr(px(12.))
-            .rounded(radius::CONTROL)
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(px(6.))
-            .border_1()
-            .border_color(if paused {
-                colors.primary
-            } else {
-                colors.border
-            })
-            .text_sm()
-            .line_height(px(20.))
-            .font_weight(crate::ui::theme::MEDIUM)
-            .a11y_button(control.text)
-            .a11y_language(control.locale)
-            .a11y_disabled(pending)
-            .when(paused, |view| {
-                view.bg(colors.primary)
-                    .text_color(colors.primary_foreground)
-                    .hover(move |style| style.bg(colors.primary.opacity(0.9)))
-            })
-            .when(!paused, |view| {
-                view.bg(colors.card)
-                    .text_color(colors.foreground)
-                    .hover(|style| style.bg(colors.accent))
-            })
-            .when(!pending, |view| {
-                view.cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_recording_pause(cx)))
-            })
-            .child(icon(icon_path, 12., icon_color))
-            .child(control.text)
-    }
-
-    fn meeting_button(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let recording = self.mode == SessionMode::Active;
-        let starting =
-            !recording && self.starting.is_some() && self.starting.as_ref() == self.session_id();
-        let control = crate::i18n::t_resolved(
-            if recording {
-                "Stop"
-            } else if starting {
-                "Starting…"
-            } else {
-                "Record"
-            },
-            cx,
-        );
-        div()
-            .id("record-note")
-            .mx_1()
-            .h(px(28.))
-            .pl(px(8.))
-            .pr(px(12.))
-            .rounded(radius::CONTROL)
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(px(6.))
-            .border_1()
-            .border_color(colors.border)
-            .when(recording, |view| view.bg(colors.card))
-            .when(starting, |view| view.opacity(0.7))
-            .hover(|view| view.bg(colors.accent))
-            .text_sm()
-            .line_height(px(20.))
-            .font_weight(crate::ui::theme::MEDIUM)
-            .text_color(colors.foreground)
-            .cursor_pointer()
-            .a11y_button(control.text)
-            .a11y_language(control.locale)
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_recording(cx)))
-            .map(|view| {
-                if recording {
-                    view.child(icon("editor/SquareIcon.svg", 12., colors.destructive))
-                        .child(control.text)
-                } else {
-                    view.child(record_mark(colors)).child(control.text)
-                }
-            })
-            .into_any_element()
-    }
-
     /// The speech-model download line shown in the note until the model is ready.
     fn speech_model_status(&self, colors: &Theme, cx: &gpui::App) -> Option<AnyElement> {
         use crate::product::local::models::{
@@ -3249,9 +3188,8 @@ impl NoteView {
             let untitled = crate::i18n::t("Untitled", cx);
             (measure(&title).max(measure(untitled)) + px(2.)).min(px(224.))
         };
-        div()
+        crate::zoom::top_bar(div(), cx)
             .flex()
-            .h(px(crate::zoom::TOP_BAR))
             .flex_shrink_0()
             // A standalone window's header starts after the macOS traffic lights.
             .pl(if !cfg!(target_os = "macos") {
@@ -3301,52 +3239,15 @@ impl NoteView {
                     .flex_shrink_0()
                     .items_center()
                     .when(!breadcrumb, |view| {
-                        view.child(self.folder_chip(true, colors, cx))
+                        view.children(self.share_button(colors, cx))
+                            .child(self.folder_chip(true, colors, cx))
                     })
                     .children(self.meeting_control(colors, cx))
-                    .child({
-                        let more = crate::i18n::t_resolved("More", cx);
-                        div()
-                            .id("note-more")
-                            .a11y_button(more.text)
-                            .a11y_language(more.locale)
-                            .aria_expanded(self.menu)
-                            .size(px(28.))
-                            .rounded(radius::CONTROL)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(colors.muted_foreground)
-                            .hover(|view| view.bg(colors.accent).text_color(colors.foreground))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                if this.menu {
-                                    this.close_menu(window, cx);
-                                } else {
-                                    this.return_focus = window.focused(cx);
-                                    this.menu_note_content = this.current_note_has_content(cx);
-                                    this.menu = true;
-                                    this.menu_index = None;
-                                    this.always_on_top =
-                                        crate::platform::window_level::window_level(cx)
-                                            .always_on_top(window)
-                                            .ok();
-                                    this.menu_focus.focus(window, cx);
-                                    cx.notify();
-                                }
-                            }))
-                            .group("note-more")
-                            .child(
-                                icon(
-                                    "editor/MoreHorizontalIcon.svg",
-                                    16.,
-                                    colors.muted_foreground,
-                                )
-                                .group_hover("note-more", |style| {
-                                    style.text_color(colors.foreground)
-                                }),
-                            )
-                    }),
+                    // Under a breadcrumb Share follows Record; over tabs it leads the folder.
+                    .when(breadcrumb, |view| {
+                        view.children(self.share_button(colors, cx))
+                    })
+                    .child(self.more_button(colors, cx)),
             )
     }
 
@@ -3575,11 +3476,18 @@ impl NoteView {
                         .id("note-tab-menu")
                         .role(gpui::Role::Menu)
                         .occlude()
+                        .when(matches!(menu, TabMenu::Share), |view| {
+                            view.track_focus(&self.share.menu)
+                                .on_key_down(cx.listener(Self::share_menu_key))
+                        })
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             this.tab_menu = None;
                             cx.notify();
                         }))
-                        .children(items.into_iter().flat_map(|(msgid, disabled, separated)| {
+                        .children(items.into_iter().enumerate().flat_map(|(index, item)| {
+                            let (msgid, disabled, separated) = item;
+                            let highlighted =
+                                matches!(menu, TabMenu::Share) && self.share.index == Some(index);
                             let menu = menu.clone();
                             let label = crate::i18n::t_resolved(msgid, cx);
                             let separator = separated.then(|| {
@@ -3588,28 +3496,21 @@ impl NoteView {
                             let row = crate::i18n::locale_scope(
                                 SharedString::from(format!("note-tab-menu-locale-{msgid}")),
                                 label.locale,
-                                div()
-                                    .id(SharedString::from(format!("note-tab-menu-{msgid}")))
-                                    .a11y_menu_item(label.text)
-                                    .a11y_disabled(disabled)
-                                    .h(px(30.))
-                                    .px_3()
-                                    .rounded(radius::CONTROL)
-                                    .flex()
-                                    .items_center()
-                                    .text_sm()
-                                    .when_else(
-                                        disabled,
-                                        |row| row.opacity(0.5),
-                                        |row| {
-                                            row.cursor_pointer()
-                                                .hover(|style| style.bg(colors.accent))
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.choose_tab_menu(menu.clone(), msgid, cx)
-                                                }))
-                                        },
-                                    )
-                                    .child(label.text),
+                                resource_list::context_item(
+                                    SharedString::from(format!("note-tab-menu-{msgid}")),
+                                    label.text,
+                                    msgid == "Remove",
+                                    disabled,
+                                    colors,
+                                )
+                                .when(highlighted, |row| {
+                                    row.bg(colors.accent).aria_active_descendant()
+                                })
+                                .when(!disabled, |row| {
+                                    row.on_click(cx.listener(move |this, _, window, cx| {
+                                        this.choose_tab_menu(menu.clone(), msgid, window, cx)
+                                    }))
+                                }),
                             )
                             .into_any_element();
                             separator.into_iter().chain([row])
@@ -3661,37 +3562,6 @@ fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
         .text_color(color)
 }
 
-/// The loading bars, without the pulse.
-fn loading_skeleton(colors: Theme) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .px_4()
-        .py_5()
-        .child(
-            div()
-                .h_5()
-                .w(gpui::relative(0.6))
-                .rounded(radius::SM)
-                .bg(colors.muted),
-        )
-        .child(
-            div()
-                .h_4()
-                .w(gpui::relative(0.8))
-                .rounded(radius::SM)
-                .bg(colors.muted.opacity(0.8)),
-        )
-        .child(
-            div()
-                .h_4()
-                .w(gpui::relative(2. / 3.))
-                .rounded(radius::SM)
-                .bg(colors.muted.opacity(0.7)),
-        )
-}
-
 impl Drop for NoteView {
     fn drop(&mut self) {
         self.cancellation.cancel();
@@ -3706,18 +3576,12 @@ impl Render for NoteView {
             return gate;
         }
         self.refresh_details_lock(cx);
+        self.share_if_asked(window, cx);
         let colors = theme(window);
-        let compact_folder = self.compact_folder;
+        let compact_header = self.compact_header;
         let entity = cx.entity().downgrade();
         let pending = self.details_pending();
-        // Hiding the body drops the memo editor's focus, which a freshly opened note starts with.
-        if let Some(memo) = self.memo_editor().map(|memo| memo.focus_handle(cx)) {
-            if pending {
-                self.refocus_memo |= memo.is_focused(window);
-            } else if std::mem::take(&mut self.refocus_memo) {
-                window.defer(cx, move |window, cx| memo.focus(window, cx));
-            }
-        }
+        self.keep_memo_focus(pending, window, cx);
         let ready = self.current.is_some() && !self.loading && !pending;
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
@@ -3840,12 +3704,12 @@ impl Render for NoteView {
             .child(
                 canvas(
                     move |bounds, window, cx| {
-                        let compact = bounds.size.width < px(480.);
-                        if compact != compact_folder {
+                        let compact = bounds.size.width < px(520.);
+                        if compact != compact_header {
                             window.defer(cx, move |_, cx| {
                                 let _ = entity.update(cx, |this, cx| {
-                                    if this.compact_folder != compact {
-                                        this.compact_folder = compact;
+                                    if this.compact_header != compact {
+                                        this.compact_header = compact;
                                         cx.notify();
                                     }
                                 });
@@ -3952,13 +3816,13 @@ impl Render for NoteView {
             .when_some(self.tab_menu.clone(), |view, (position, menu)| {
                 view.child(self.tab_menu_view(position, menu, colors, cx))
             })
-            .when_some(
-                self.export.as_ref().map(|(modal, _)| modal.clone()),
-                |view, modal| view.child(modal),
-            )
+            .children(self.modals())
             .children(self.history_dialog(colors, window, cx))
     }
 }
+
+#[cfg(test)]
+mod narrow_tests;
 
 #[cfg(test)]
 mod tests {
@@ -4917,6 +4781,30 @@ mod tests {
             vec![json!(session)],
         );
         assert_eq!(stored[0]["title"], "Final");
+    }
+
+    /// Clean notes name an untitled note while its summary is already on screen.
+    #[gpui::test]
+    fn an_open_summary_takes_the_name_clean_notes_give(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Untitled note", &["summary"]);
+        let note = fixture.note.clone();
+        execute(
+            &fixture.runtime,
+            "UPDATE sessions SET title = 'Weekly sync' WHERE id = ?",
+            vec![json!(fixture.open.summary.id)],
+        );
+        // The summary is drawn again under the old name before the new one is read.
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        note.update(cx, |note, cx| note.refresh_session(cx));
+        settle(cx, |cx| {
+            let editor = summary_editor(&note, "summary", cx);
+            editor.read_with(cx, |editor, _| {
+                editor.document().is_some_and(|document| {
+                    first_line_title(&document.serialize().unwrap()).as_deref()
+                        == Some("Weekly sync")
+                })
+            })
+        });
     }
 
     /// A note keeps its skeleton until its details arrive instead of flashing an empty body; a

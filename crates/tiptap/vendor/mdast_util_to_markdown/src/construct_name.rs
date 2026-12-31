@@ -229,6 +229,13 @@ pub enum ConstructName {
     ///        ^^
     /// ```
     Reference,
+    /// Strikethrough.
+    ///
+    /// ```markdown
+    /// > | ~~a~~
+    ///     ^^^^^
+    /// ```
+    Strikethrough,
     /// Strong.
     ///
     /// ```markdown

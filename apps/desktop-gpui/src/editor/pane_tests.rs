@@ -1,5 +1,6 @@
 //! The note editor driven through GPUI test input: find & replace, drops and image resizing.
 
+mod menus;
 use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
 
 use desktop_runtime::{DocumentSnapshot, Profile, RuntimeHandle, SessionId};
@@ -44,9 +45,9 @@ impl Render for Harness {
     }
 }
 
-struct Fixture {
+pub(super) struct Fixture {
     harness: Entity<Harness>,
-    editor: Entity<EditorPane>,
+    pub(super) editor: Entity<EditorPane>,
     directory: tempfile::TempDir,
     _runtime: RuntimeHandle,
 }
@@ -60,7 +61,7 @@ fn fixture(cx: &mut TestAppContext, content: Vec<Value>) -> (Fixture, &mut Visua
 }
 
 /// With a title, the editor is the one the AI's summary opens in.
-fn fixture_titled<'a>(
+pub(super) fn fixture_titled<'a>(
     cx: &'a mut TestAppContext,
     content: Vec<Value>,
     title: Option<&'static str>,
@@ -117,7 +118,7 @@ fn fixture_titled<'a>(
     (fixture, cx)
 }
 
-fn frame(cx: &mut VisualTestContext) {
+pub(super) fn frame(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
@@ -202,7 +203,6 @@ fn a_dragged_timeline_note_drops_into_the_note_as_a_session_mention(cx: &mut Tes
     let (fixture, cx) = fixture(cx, vec![paragraph("Agenda")]);
     let editor = fixture.editor.clone();
     let target = point(px(400.), px(20.));
-    frame(cx);
     cx.simulate_mouse_down(
         point(px(50.), px(20.)),
         MouseButton::Left,

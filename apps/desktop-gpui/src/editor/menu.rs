@@ -1,3 +1,5 @@
+use super::{EditorPane, clipboard};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BlockCommand {
     Paragraph,
@@ -180,6 +182,80 @@ impl MentionResults {
             }
         }
         true
+    }
+}
+
+impl EditorPane {
+    pub(super) fn close_menus(&mut self) {
+        self.spell_menu = None;
+        self.slash = None;
+        self.dismiss_mention();
+    }
+
+    /// Closes a "/" or "@" menu whose command no longer stands right before the caret. A menu
+    /// keeps the place it opened at, so this runs before a key or a row uses that place.
+    /// Escape skips it: that key closes the menu itself, and with none open it leaves the note.
+    pub(super) fn close_stale_menus(&mut self, cx: &mut gpui::Context<Self>) {
+        if let Some(menu) = &self.slash
+            && !(self.find_slash())
+                .is_some_and(|now| (now.start, &now.query) == (menu.start, &menu.query))
+        {
+            self.slash = None;
+            cx.notify();
+        }
+        if let Some(menu) = &self.mention
+            && !(self.find_mention())
+                .is_some_and(|(start, query)| (start, &query) == (menu.start, &menu.query))
+        {
+            self.dismiss_mention();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn find_slash(&self) -> Option<SlashMenu> {
+        let model = self.model.as_ref()?;
+        if model.composing() || !model.selection.is_empty() {
+            return None;
+        }
+        let resolved = model.document.resolve(model.selection.head).ok()?;
+        if resolved.node.kind() == "codeBlock" {
+            return None;
+        }
+        let text = clipboard::text_for_range(&model.document, resolved.start..model.selection.head)
+            .ok()?;
+        let (slash, query) = slash_query(&text)?;
+        let start = resolved.start + text[..slash].encode_utf16().count();
+        let selected = self
+            .slash
+            .as_ref()
+            .filter(|menu| menu.query == query && menu.start == start)
+            .map_or(0, |menu| menu.selected);
+        Some(SlashMenu {
+            start,
+            query: query.into(),
+            selected,
+        })
+    }
+
+    /// Where the "@" before the caret stands, and what was typed after it.
+    pub(super) fn find_mention(&self) -> Option<(usize, String)> {
+        let model = self.model.as_ref()?;
+        if !model.selection.is_empty() || model.composing() {
+            return None;
+        }
+        let resolved = model.document.resolve(model.selection.head).ok()?;
+        if resolved.node.kind() == "codeBlock" {
+            return None;
+        }
+        let start = resolved.start.max(model.selection.head.saturating_sub(256));
+        let text = clipboard::text_for_range(&model.document, start..model.selection.head).ok()?;
+        let (prefix, query) = text.rsplit_once('@')?;
+        if prefix.chars().last().is_some_and(|c| !c.is_whitespace())
+            || query.chars().any(char::is_whitespace)
+        {
+            return None;
+        }
+        Some((start + prefix.encode_utf16().count(), query.to_owned()))
     }
 }
 

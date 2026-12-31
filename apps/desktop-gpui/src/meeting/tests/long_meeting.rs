@@ -73,7 +73,8 @@ impl wiremock::Respond for Service {
     }
 }
 
-/// A second of sound, different for every piece so each has its own name.
+/// A quarter of a second of sound, different for every piece so each has its own name. It stands for
+/// a whole piece: every pass reads what's left, so longer sound only makes the test slower.
 fn piece(path: &std::path::Path, index: usize) {
     let spec = hound::WavSpec {
         channels: 1,
@@ -83,7 +84,7 @@ fn piece(path: &std::path::Path, index: usize) {
     };
     let mut writer = hound::WavWriter::create(path, spec).unwrap();
     let loud = 8_000 + index as i16 * 20;
-    for sample in 0..16_000 {
+    for sample in 0..4_000 {
         writer
             .write_sample(if sample / 40 % 2 == 0 { loud } else { -loud })
             .unwrap();

@@ -60,6 +60,30 @@ pub fn record_pause_gap(
     record_gap(runtime, session, from, to, "pause_gaps")
 }
 
+/// Notes that a pause began. A gap is saved only when it ends, so this is all a crash leaves.
+pub fn record_pause_start(
+    runtime: &RuntimeHandle,
+    session: SessionId,
+    from: chrono::DateTime<Utc>,
+) -> Result<desktop_runtime::Reply<()>> {
+    let from = from.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    runtime.submit(move |services| async move {
+        services
+            .executor
+            .execute(
+                "UPDATE sessions SET metadata_json = json_set(
+                    CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END,
+                    '$.paused_at', ?2)
+                 WHERE id = ?1 AND deleted_at IS NULL"
+                    .into(),
+                vec![json!(session.0), json!(from)],
+            )
+            .await
+            .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+        Ok(())
+    })
+}
+
 fn record_gap(
     runtime: &RuntimeHandle,
     session: SessionId,
@@ -156,6 +180,10 @@ pub trait Platform: Send + Sync {
     /// Whether another Takeaway build is running and does the asking instead of this one.
     fn leaves_asking_to_another(&self) -> bool {
         false
+    }
+    /// Apps with sound output open. `None` where that can't be read.
+    fn playing_sound(&self) -> Option<Vec<MicApp>> {
+        None
     }
     fn play(&self, sound: &'static str);
     /// Requests user attention informationally (a single Dock bounce).
@@ -258,7 +286,15 @@ impl MeetingAutomation {
             subscriptions.push(cx.observe(&live, |this, live, cx| {
                 let current = live.read(cx).current().filter(|live| live.live());
                 let live = current.is_some();
-                if let Some((session, from, to)) = this.manual_pause.sync(current, Utc::now())
+                let was = this.manual_pause.since.clone();
+                let closed = this.manual_pause.sync(current, Utc::now());
+                if this.manual_pause.since != was
+                    && let Some((session, from)) = this.manual_pause.since.clone()
+                    && let Err(error) = record_pause_start(&this.runtime, session, from)
+                {
+                    tracing::warn!(%error, "recording pause not recorded");
+                }
+                if let Some((session, from, to)) = closed
                     && let Err(error) = record_pause_gap(&this.runtime, session, from, to)
                 {
                     tracing::warn!(%error, "recording pause not recorded");
@@ -456,6 +492,18 @@ impl MeetingAutomation {
             let respect = this
                 .update(cx, |this, _| this.prefs().detection().respect_dnd)
                 .unwrap_or(false);
+            let listen = this
+                .update(cx, |this, _| {
+                    this.detection.needs_sound_check(Instant::now())
+                })
+                .unwrap_or(false);
+            let playing = match platform.clone().filter(|_| listen) {
+                Some(platform) => {
+                    cx.background_spawn(async move { platform.playing_sound() })
+                        .await
+                }
+                None => None,
+            };
             let dnd = match platform.filter(|_| respect) {
                 Some(platform) => {
                     cx.background_spawn(async move { platform.do_not_disturb() })
@@ -465,7 +513,11 @@ impl MeetingAutomation {
             };
             let _ = this.update(cx, |this, cx| {
                 let policy = this.prefs().detection();
-                let mut due = this.detection.due(Instant::now(), &policy, || dnd);
+                let now = Instant::now();
+                if let Some(playing) = &playing {
+                    this.detection.wait_for_sound(now, playing);
+                }
+                let mut due = this.detection.due(now, &policy, || dnd);
                 // One prompt at a time, so a call app goes before a browser still to be checked.
                 due.sort_by_key(apps::is_browser);
                 for app in due {
@@ -511,11 +563,20 @@ impl MeetingAutomation {
             apps: detected.clone(),
         });
         let ignorable = apps::ignorable(&detected);
-        if self.capturing(cx) {
+        let skipped = if self.capturing(cx) {
             self.capture_triggers(&ignorable, cx);
-            return;
-        }
-        if !self.prefs().allows("notification_detect") || self.prompting {
+            Some("already_recording")
+        } else if !self.prefs().allows("notification_detect") {
+            Some("alerts_off")
+        } else if self.prompting {
+            Some("another_prompt_open")
+        } else {
+            None
+        };
+        if let Some(reason) = skipped {
+            for app in &detected {
+                detect::decided(&app.id, reason);
+            }
             return;
         }
         self.prompting = true;
@@ -534,12 +595,23 @@ impl MeetingAutomation {
                 .background_spawn(async move {
                     platform
                         .filter(|platform| {
-                            !platform.leaves_asking_to_another()
+                            let other = platform.leaves_asking_to_another();
+                            let ask = !other
                                 && detected.iter().any(|app| {
                                     detect::asks(app, &policy, nearby.as_ref(), || {
                                         platform.meeting_page(&app.id)
                                     })
-                                })
+                                });
+                            let reason = match (other, ask) {
+                                (true, _) => "another_takeaway_asks",
+                                (false, true) => "asked",
+                                (false, false) => "not_a_meeting",
+                            };
+                            let playing = platform.playing_sound();
+                            for app in &detected {
+                                detect::decided_with_sound(&app.id, reason, playing.as_deref());
+                            }
+                            ask
                         })
                         .map(|_| {
                             notify::mic_detected(
@@ -1109,6 +1181,14 @@ impl Platform for NativePlatform {
                 seen.app.id == app_id && seen.platform != takeaway_detect::MeetingPlatform::Unknown
             });
         Some(open)
+    }
+
+    fn playing_sound(&self) -> Option<Vec<MicApp>> {
+        takeaway_detect::list_sound_playing_apps().map(|apps| {
+            apps.into_iter()
+                .map(|app| MicApp::new(app.id, app.name))
+                .collect()
+        })
     }
 
     fn leaves_asking_to_another(&self) -> bool {

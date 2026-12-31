@@ -178,6 +178,7 @@ impl ApplicationView {
         // Created here so uploads exist before any note asks for them.
         let _ = crate::meeting::upload::Uploads::global(cx);
         let summary_jobs = crate::workspace::SummaryJobs::global(cx);
+        summary_jobs.update(cx, |jobs, cx| jobs.follow_uploads(runtime.clone(), cx));
         crate::meeting::recording_import::start(runtime.clone(), cx);
         let mut subscriptions = vec![
             cx.observe(&live, |this, _, cx| this.live_changed(cx)),
@@ -192,14 +193,14 @@ impl ApplicationView {
                     this.main_window_active = active;
                     if active {
                         this.floating_pinned_session = None;
-                        // A plan bought on the website shows when the person comes back: at once
-                        // when it's on screen, otherwise at most every 5 minutes.
+                        // A plan bought on the website shows on return: at once if on screen.
                         let within = if this.plan_shown(cx) {
                             std::time::Duration::ZERO
                         } else {
                             std::time::Duration::from_secs(300)
                         };
                         reread_plan(within, cx);
+                        crate::product::account::watch_plan_on_return(cx);
                         this.plan_on_screen = Some(Self::poll_plan_on_screen(cx));
                     } else {
                         this.plan_on_screen = None;
@@ -475,13 +476,10 @@ impl ApplicationView {
             let result = startup.await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok((services, native, ai, recovery)) => {
-                    cx.set_global(services.clone());
+                    startup::publish_meetings(&services, &this.runtime, cx);
                     cx.set_global(ai);
                     cx.set_global(native.providers.clone());
-                    cx.set_global(crate::product::local::developers_view::Developers {
-                        runtime: native.local.runtime.clone(),
-                        tools: native.local.developers.clone(),
-                    });
+                    crate::product::local::developers_view::install(&native.local, cx);
                     if cx.has_global::<lifecycle::ChannelRun>() {
                         let tools = native.local.developers.clone();
                         cx.background_executor()
@@ -1189,6 +1187,8 @@ impl ApplicationView {
                             retry::kick("account_changed", cx);
                         }
                         crate::product::account::set(current, cx);
+                        // Signing out, or in as someone else, takes the connected links.
+                        crate::product::local::connections::refresh(cx);
                         this.workspace
                             .update(cx, |view, cx| view.set_viewer(viewer, cx));
                         cx.notify();

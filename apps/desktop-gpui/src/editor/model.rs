@@ -977,14 +977,14 @@ impl EditorModel {
 
         // Inline markdown formatting rules:
         // Double delimiters first so `**bold**` wins over `*italic*`.
-        const MARK_RULES: [(&str, &str); 8] = [
+        // A single `~` stays: people write it for "about", as in "~20 people and ~30".
+        const MARK_RULES: [(&str, &str); 7] = [
             ("**", "bold"),
             ("__", "bold"),
             ("~~", "strike"),
             ("==", "highlight"),
             ("*", "italic"),
             ("_", "italic"),
-            ("~", "strike"),
             ("`", "code"),
         ];
         for (delim, mark) in MARK_RULES {
