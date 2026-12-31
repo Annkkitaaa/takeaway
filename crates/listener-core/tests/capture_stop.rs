@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use listener_core::actors::{RootActor, RootArgs, RootMsg, SessionParams};
@@ -13,7 +13,7 @@ use listener_core::{
     SessionProgressEvent, StartSessionError, State,
 };
 use ractor::{Actor, ActorRef};
-use takeaway_audio::{AudioProvider, CaptureConfig, CaptureStream, Error};
+use takeaway_audio::{AudioProvider, CaptureConfig, CaptureFrame, CaptureStream, Error};
 
 struct Runtime {
     vault: PathBuf,
@@ -290,4 +290,143 @@ async fn dont_save_retry_over_retained_archive_skips_stop_marker_and_post_stop_d
 
     root.stop(None);
     task.await.unwrap();
+}
+
+const RATE: usize = 16_000;
+
+/// Speech on the microphone for four seconds, then the same speech on the computer's side.
+/// Says when the recorder has taken all of it.
+struct TakingTurns {
+    speech: Vec<f32>,
+    taken: Arc<tokio::sync::Notify>,
+}
+
+impl AudioProvider for TakingTurns {
+    fn open_capture(&self, _: CaptureConfig) -> Result<CaptureStream, Error> {
+        use futures_util::{StreamExt, stream};
+        let silence: Arc<[f32]> = vec![0.0; RATE].into();
+        let second = |chunk: &[f32]| Arc::<[f32]>::from(chunk);
+        let frame = |raw_mic, raw_speaker| {
+            Ok(CaptureFrame {
+                raw_mic,
+                raw_speaker,
+                aec_mic: None,
+            })
+        };
+        let mic = self.speech.chunks(RATE).map(second);
+        let computer = mic.clone();
+        let frames: Vec<_> = mic
+            .map(|speech| frame(speech, silence.clone()))
+            .chain(computer.map(|speech| frame(silence.clone(), speech)))
+            .collect();
+        let taken = self.taken.clone();
+        Ok(CaptureStream::new(stream::iter(frames).chain(
+            stream::once(async move {
+                taken.notify_one();
+                std::future::pending().await
+            }),
+        )))
+    }
+    fn open_speaker_capture(&self, _: u32, _: usize) -> Result<CaptureStream, Error> {
+        unreachable!()
+    }
+    fn open_mic_capture(
+        &self,
+        _: Option<String>,
+        _: u32,
+        _: usize,
+    ) -> Result<CaptureStream, Error> {
+        unreachable!()
+    }
+    fn default_device_name(&self) -> String {
+        "test".into()
+    }
+    fn list_mic_devices(&self) -> Vec<String> {
+        vec![]
+    }
+    fn play_silence(&self) -> std::sync::mpsc::Sender<()> {
+        std::sync::mpsc::channel().0
+    }
+    fn play_bytes(&self, _: &'static [u8]) -> std::sync::mpsc::Sender<()> {
+        std::sync::mpsc::channel().0
+    }
+    fn probe_mic(&self, _: Option<String>) -> Result<(), Error> {
+        Ok(())
+    }
+    fn probe_speaker(&self) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+/// The saved MP3 has the microphone on the left and the computer on the right, whole and apart.
+#[tokio::test]
+async fn the_saved_recording_keeps_each_side_on_its_own_channel() {
+    let speech: Vec<f32> =
+        hound::WavReader::open(takeaway_data::english_1::AUDIO_PART2_16000HZ_PATH)
+            .unwrap()
+            .into_samples::<i16>()
+            .take(4 * RATE)
+            .map(|sample| f32::from(sample.unwrap()) / f32::from(i16::MAX))
+            .collect();
+    let vault = tempfile::tempdir().unwrap();
+    let taken = Arc::new(tokio::sync::Notify::new());
+    let (root, task) = Actor::spawn(
+        None,
+        RootActor,
+        RootArgs {
+            runtime: Arc::new(Runtime {
+                vault: vault.path().to_path_buf(),
+                events: Default::default(),
+                ended: Default::default(),
+            }),
+            audio: Arc::new(TakingTurns {
+                speech: speech.clone(),
+                taken: taken.clone(),
+            }),
+        },
+    )
+    .await
+    .unwrap();
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let params = recording(&session_id);
+    ractor::call!(root, RootMsg::StartCapture, params, "only".to_string())
+        .unwrap()
+        .unwrap();
+    taken.notified().await;
+    ractor::call!(root, RootMsg::StopSession).unwrap();
+    wait_until_inactive(&root).await;
+    root.stop(None);
+    task.await.unwrap();
+
+    let saved = vault
+        .path()
+        .join("sessions")
+        .join(&session_id)
+        .join("audio.mp3");
+    let samples: Vec<f32> = takeaway_audio_utils::source_from_path(saved)
+        .unwrap()
+        .collect();
+    let loudness = |samples: &mut dyn Iterator<Item = f32>| {
+        let (sum, count) = samples.fold((0.0, 0), |(sum, count), sample| {
+            (sum + sample * sample, count + 1)
+        });
+        (sum / count as f32).sqrt()
+    };
+    // The middle three seconds of a turn: encoding moves the edges a little.
+    let middle = RATE / 2..RATE * 7 / 2;
+    let spoken = loudness(&mut speech[middle.clone()].iter().copied());
+    let heard = |channel: usize, turn: usize| {
+        let turn = &samples[turn * 8 * RATE..][middle.start * 2..middle.end * 2];
+        loudness(&mut turn.iter().skip(channel).step_by(2).copied()) / spoken
+    };
+    let (left, right) = ([heard(0, 0), heard(0, 1)], [heard(1, 0), heard(1, 1)]);
+    let (whole, silent) = (0.8..1.2, 0.0..0.05);
+    assert!(
+        whole.contains(&left[0]) && silent.contains(&left[1]),
+        "microphone {left:?}"
+    );
+    assert!(
+        silent.contains(&right[0]) && whole.contains(&right[1]),
+        "computer {right:?}"
+    );
 }
