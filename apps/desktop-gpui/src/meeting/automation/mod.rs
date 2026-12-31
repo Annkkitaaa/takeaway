@@ -938,8 +938,20 @@ pub fn installed_apps(cx: &mut App) -> Arc<[MicApp]> {
     })
 }
 
-/// A capture finished saving its transcript.
-pub fn capture_completed(cx: &mut App) {
+/// Plays a recording's tune. False when sounds are off.
+pub fn play_tune(tune: &'static str, cx: &mut App) -> bool {
+    MeetingAutomation::global(cx).is_some_and(|automation| {
+        let automation = automation.read(cx);
+        let on = automation.prefs().sounds();
+        if let Some(platform) = automation.platform.as_ref().filter(|_| on) {
+            platform.play(tune);
+        }
+        on
+    })
+}
+
+/// A saved transcript that gets no notes.
+pub fn transcript_ready(cx: &mut App) {
     if let Some(automation) = MeetingAutomation::global(cx) {
         automation.read(cx).play_completion_sound();
     }
@@ -1197,7 +1209,7 @@ impl Platform for NativePlatform {
     }
 
     fn play(&self, sound: &'static str) {
-        crate::platform::sounds::play_completion(sound);
+        crate::platform::sounds::play(sound);
     }
 
     fn request_attention(&self) {
