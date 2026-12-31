@@ -49,6 +49,38 @@ The app needs no account and no secrets. If the checkout path has a space in it,
 
 To work on the API, read [apps/takeaway-api/README.md](apps/takeaway-api/README.md).
 
+## Run it on Windows
+
+You need these.
+
+- The Visual Studio 2022 Build Tools, version 17.13 or later, with "Desktop development with C++".
+- [LLVM](https://llvm.org) and [CMake](https://cmake.org), for the parts written in C and C++.
+- Rust through [rustup](https://rustup.rs).
+- Node.js 22 or later and pnpm 11.1.1, for the API and the formatter.
+
+Keep the checkout path short and without spaces, and let Git use long paths.
+
+```powershell
+git config --global core.longpaths true
+```
+
+Set these two in each new PowerShell window. The first says where LLVM is, and the second gives the compiler the stack the app needs.
+
+```powershell
+$env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+$env:RUST_MIN_STACK = '33554432'
+```
+
+```powershell
+cd apps\desktop-gpui
+```
+
+```powershell
+cargo run --locked -- --profile C:\takeaway-test
+```
+
+The profile folder keeps this copy apart from your own notes. The first build is long.
+
 ## Check your change
 
 Format first.
