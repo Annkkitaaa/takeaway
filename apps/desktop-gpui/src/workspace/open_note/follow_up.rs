@@ -775,7 +775,10 @@ mod tests {
             shared(notes, "Company Performance"),
             "• Pro is $25\n\nNext\n• Ship"
         );
-        assert_eq!(shared("# Sync\n\n## Next\n\n- Ship", "Sync"), "Next\n• Ship");
+        assert_eq!(
+            shared("# Sync\n\n## Next\n\n- Ship", "Sync"),
+            "Next\n• Ship"
+        );
         // Only the first one, and only when it is the title.
         assert_eq!(
             shared("# Plans\n\nA\n\n# Sync\n\nB", "Sync"),
