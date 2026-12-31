@@ -12,7 +12,7 @@ mod release_notes;
 pub(crate) mod retry;
 mod startup;
 pub mod toasts;
-pub mod tunes;
+mod tunes;
 
 use std::{
     path::PathBuf,
@@ -185,16 +185,7 @@ impl ApplicationView {
         let mut subscriptions = vec![
             cx.observe(&live, |this, _, cx| this.live_changed(cx)),
             cx.subscribe(&summary_jobs, |this, _, event, cx| {
-                use crate::workspace::SummaryEvent;
-                match event {
-                    SummaryEvent::Completed { session, title, .. } => {
-                        this.summary_completed(session.clone(), title, cx)
-                    }
-                    SummaryEvent::AutoFinished { session, status } => {
-                        this.notes_settled(session, status, cx)
-                    }
-                    SummaryEvent::Started(_) | SummaryEvent::AutoStarted(_) => {}
-                }
+                this.summary_event(event, cx)
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 let active = window.is_window_active();
@@ -757,15 +748,6 @@ impl ApplicationView {
         }
     }
 
-    fn summary_completed(&mut self, session: SessionId, title: &str, cx: &mut Context<Self>) {
-        crate::meeting::automation::summary_ready(&session, title, cx);
-        crate::product::local::webhooks::dispatch(
-            &self.runtime,
-            crate::product::local::webhooks::Trigger::NoteEnhanced,
-            session,
-        );
-    }
-
     pub fn native_tick(&mut self, cx: &mut Context<Self>) {
         self.sync_recording_title(cx);
         self.poll_downloads(cx);
@@ -774,8 +756,7 @@ impl ApplicationView {
         };
         self.meeting_host.tick(services, cx);
         let update = services.capture.take_update();
-        let held = services.capture.active_capture().is_some();
-        self.follow_tunes(update.phase, held, cx);
+        self.follow_tunes(update.phase, cx);
         match update.phase {
             Phase::Loading | Phase::Listening | Phase::Finalizing => {
                 if self.capture_session.is_none() && update.session.is_some() {

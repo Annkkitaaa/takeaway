@@ -9,7 +9,8 @@ use super::{ApplicationView, release_notes, toasts};
 use crate::{
     meeting::{automation, capture::Phase},
     platform::sounds::{ENDED, NEEDS_YOU, STARTED},
-    workspace::navigation::Route,
+    product::local::webhooks,
+    workspace::{SummaryEvent, navigation::Route},
 };
 
 const TIP_SHOWN_KEY: &str = "gpui_sounds_tip_shown";
@@ -44,7 +45,11 @@ impl Tunes {
 }
 
 impl ApplicationView {
-    pub(super) fn follow_tunes(&mut self, phase: Phase, held: bool, cx: &mut Context<Self>) {
+    pub(super) fn follow_tunes(&mut self, phase: Phase, cx: &mut Context<Self>) {
+        let held = self
+            .services
+            .as_ref()
+            .is_some_and(|services| services.capture.active_capture().is_some());
         let Some(tune) = self.tunes.step(phase, held) else {
             return;
         };
@@ -61,22 +66,30 @@ impl ApplicationView {
         self.tunes.waiting = Some(session);
     }
 
-    /// Without notes to come, the saved transcript is what's ready.
-    pub(super) fn notes_settled(
+    pub(super) fn summary_event(&mut self, event: &SummaryEvent, cx: &mut Context<Self>) {
+        match event {
+            SummaryEvent::Completed { session, title, .. } => {
+                self.summary_completed(session.clone(), title, cx)
+            }
+            SummaryEvent::AutoFinished { session, status } => {
+                let waited = self.tunes.waiting.take_if(|waiting| *waiting == *session);
+                // Without notes to come, the saved transcript is what's ready.
+                if waited.is_some() && *status == "skipped_no_model" {
+                    automation::transcript_ready(cx);
+                }
+            }
+            SummaryEvent::Started(_) | SummaryEvent::AutoStarted(_) => {}
+        }
+    }
+
+    pub(super) fn summary_completed(
         &mut self,
-        session: &SessionId,
-        status: &str,
+        session: SessionId,
+        title: &str,
         cx: &mut Context<Self>,
     ) {
-        if self
-            .tunes
-            .waiting
-            .take_if(|waiting| *waiting == *session)
-            .is_some()
-            && status == "skipped_no_model"
-        {
-            automation::transcript_ready(cx);
-        }
+        automation::summary_ready(&session, title, cx);
+        webhooks::dispatch(&self.runtime, webhooks::Trigger::NoteEnhanced, session);
     }
 }
 
@@ -94,7 +107,7 @@ fn show_tip_once(runtime: RuntimeHandle, cx: &mut Context<ApplicationView>) {
     .detach();
 }
 
-pub fn show_tip(cx: &mut Context<ApplicationView>) {
+fn show_tip(cx: &mut Context<ApplicationView>) {
     let this = cx.entity().downgrade();
     let toast = toasts::Toast::info(crate::i18n::t("That sound means you're recording", cx))
         .id("sounds-tip")

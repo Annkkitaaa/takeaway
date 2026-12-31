@@ -962,32 +962,16 @@ impl PreferencesView {
                                             .child(div().flex_1().min_w_0().child(
                                                 self.dropdown_select(
                                                     "notification_completion_sound_name",
-                                                    vec![
-                                                        SelectOption::localized(
-                                                            "marimba",
-                                                            i18n::t_resolved("Marimba", cx),
-                                                        ),
-                                                        SelectOption::localized(
-                                                            "ready",
-                                                            i18n::t_resolved("Ready", cx),
-                                                        ),
-                                                        SelectOption::localized(
-                                                            "success",
-                                                            i18n::t_resolved("Success", cx),
-                                                        ),
-                                                        SelectOption::localized(
-                                                            "chime",
-                                                            i18n::t_resolved("Chime", cx),
-                                                        ),
-                                                        SelectOption::localized(
-                                                            "sparkle",
-                                                            i18n::t_resolved("Sparkle", cx),
-                                                        ),
-                                                        SelectOption::localized(
-                                                            "bloom",
-                                                            i18n::t_resolved("Bloom", cx),
-                                                        ),
-                                                    ],
+                                                    [
+                                                        ("marimba", i18n::t_resolved("Marimba", cx)),
+                                                        ("ready", i18n::t_resolved("Ready", cx)),
+                                                        ("success", i18n::t_resolved("Success", cx)),
+                                                        ("chime", i18n::t_resolved("Chime", cx)),
+                                                        ("sparkle", i18n::t_resolved("Sparkle", cx)),
+                                                        ("bloom", i18n::t_resolved("Bloom", cx)),
+                                                    ]
+                                                    .map(|(value, label)| SelectOption::localized(value, label))
+                                                    .into(),
                                                     &sound,
                                                     i18n::t_resolved("Select sound", cx),
                                                     enabled

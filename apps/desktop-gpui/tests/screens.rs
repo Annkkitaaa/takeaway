@@ -835,24 +835,6 @@ fn toasts(
     });
     pointer(cx, window, 300., 300.);
     capture(cx, window, out, "toast-stack");
-    cx.update(|cx| {
-        toasts::dismiss("copied", cx);
-        toasts::dismiss("failed", cx);
-        window
-            .update(cx, |_, _, cx| {
-                desktop_gpui::application::tunes::show_tip(cx)
-            })
-            .unwrap();
-    });
-    capture(cx, window, out, "toast-sounds-tip");
-    cx.update(|cx| {
-        toasts::dismiss("sounds-tip", cx);
-        toasts::show(Toast::success("Note copied to clipboard").id("copied"), cx);
-        toasts::show(
-            Toast::error("Could not delete this note. Please try again.").id("failed"),
-            cx,
-        );
-    });
     pointer(cx, window, 734., 560.);
     capture(cx, window, out, "toast-stack-hover");
     cx.update(|cx| {
