@@ -419,7 +419,12 @@ pub(crate) fn markdown_to_text(markdown: &str) -> String {
     for marker in ["**", "*", "__", "_"] {
         output = strip_emphasis(&output, marker);
     }
-    for (pattern, replacement) in [(r"`([^`]+)`", "$1"), (r"\n{3,}", "\n\n")] {
+    for (pattern, replacement) in [
+        (r"`([^`]+)`", "$1"),
+        (r"\n{3,}", "\n\n"),
+        // Last, so an escaped marker is never taken for emphasis.
+        (r"\\([!-/:-@\[-`{-~])", "$1"),
+    ] {
         output = regex::Regex::new(pattern)
             .expect("constant expression")
             .replace_all(&output, replacement)
@@ -529,6 +534,10 @@ mod tests {
             (
                 "[the *plan*](https://example.com/Q3_launch_plan)",
                 "the plan (https://example.com/Q3_launch_plan)",
+            ),
+            (
+                r"Pro is \$25, not \*free\*, for user\_id \[beta\]",
+                "Pro is $25, not *free*, for user_id [beta]",
             ),
         ] {
             assert_eq!(markdown_to_text(marked), plain);
