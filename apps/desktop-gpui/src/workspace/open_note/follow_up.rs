@@ -299,8 +299,10 @@ impl NoteView {
                 _ => None,
             }),
         };
+        let title = self.current.as_ref().map(|open| open.summary.title.trim());
         id.and_then(|id| self.details.summaries.iter().find(|s| s.id.0 == id))
             .map(|s| sections(&stored_markdown(&s.body, &s.body_format)))
+            .map(|found| without_title(found, title.unwrap_or_default()))
             .unwrap_or_default()
     }
 
@@ -384,6 +386,19 @@ fn sections(markdown: &str) -> Vec<Section> {
         .map(|(heading, body)| (heading, markdown_to_text(&body.join("\n"))))
         .filter(|(heading, body)| !heading.is_empty() || !body.is_empty())
         .collect()
+}
+
+/// What is shared starts with the title, so notes that open with the same heading don't repeat it.
+fn without_title(mut found: Vec<Section>, title: &str) -> Vec<Section> {
+    if let Some((heading, body)) = found.first_mut()
+        && heading.to_lowercase() == title.to_lowercase()
+    {
+        heading.clear();
+        if body.is_empty() {
+            found.remove(0);
+        }
+    }
+    found
 }
 
 /// The sections as one text: a heading sits on its own text, a blank line between sections.
@@ -750,6 +765,23 @@ mod tests {
             joined(&found),
             "Intro\n\nDecisions\n• Ship it\n\nNext\n✓ Done\n#tag"
         );
+    }
+
+    #[test]
+    fn a_first_heading_that_repeats_the_title_goes() {
+        let shared = |notes, title| joined(&without_title(sections(notes), title));
+        let notes = "# Company performance\n\n- Pro is \\$25\n\n## Next\n\n- Ship";
+        assert_eq!(
+            shared(notes, "Company Performance"),
+            "• Pro is $25\n\nNext\n• Ship"
+        );
+        assert_eq!(shared("# Sync\n\n## Next\n\n- Ship", "Sync"), "Next\n• Ship");
+        // Only the first one, and only when it is the title.
+        assert_eq!(
+            shared("# Plans\n\nA\n\n# Sync\n\nB", "Sync"),
+            "Plans\nA\n\nSync\nB"
+        );
+        assert_eq!(shared("Intro", ""), "Intro");
     }
 
     #[test]
