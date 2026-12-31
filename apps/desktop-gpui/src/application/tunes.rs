@@ -152,5 +152,8 @@ mod tests {
         assert_eq!(tunes.step(Phase::Idle, false), Some(ENDED));
         assert_eq!(tunes.step(Phase::Loading, false), None);
         assert_eq!(tunes.step(Phase::Failed, false), None);
+        // A recording that breaks off says it needs you, not that it ended.
+        assert_eq!(tunes.step(Phase::Listening, true), Some(STARTED));
+        assert_eq!(tunes.step(Phase::Failed, false), None);
     }
 }
