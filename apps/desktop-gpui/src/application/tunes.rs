@@ -111,10 +111,7 @@ fn show_tip(cx: &mut Context<ApplicationView>) {
     let this = cx.entity().downgrade();
     let toast = toasts::Toast::info(crate::i18n::t("That sound means you're recording", cx))
         .id("sounds-tip")
-        .description(crate::i18n::t(
-            "You'll hear one when a recording starts, when it ends and when your notes are ready. Turn them off any time in Settings, under Notifications.",
-            cx,
-        ))
+        .description(crate::i18n::t("You can turn sounds off in Settings.", cx))
         .localized_action(
             crate::i18n::t_resolved("Open settings", cx),
             move |_, cx| {

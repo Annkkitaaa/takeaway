@@ -942,7 +942,7 @@ impl PreferencesView {
                             .child(self.switch_row(
                                 "notification_completion_sound",
                                 i18n::t_resolved("Sounds", cx),
-                                Some("A short tune when a recording starts, when it ends, when your notes are ready and when a recording needs you."),
+                                Some("Plays when a recording starts, ends or fails, and when your notes are ready."),
                                 enabled,
                                 &colors,
                                 cx,

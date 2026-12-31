@@ -3236,5 +3236,5 @@ msgstr "When notes are ready"
 msgid "That sound means you're recording"
 msgstr "That sound means you're recording"
 
-msgid "You'll hear one when a recording starts, when it ends and when your notes are ready. Turn them off any time in Settings, under Notifications."
-msgstr "You'll hear one when a recording starts, when it ends and when your notes are ready. Turn them off any time in Settings, under Notifications."
+msgid "You can turn sounds off in Settings."
+msgstr "You can turn sounds off in Settings."
