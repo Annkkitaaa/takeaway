@@ -1335,6 +1335,9 @@ mod continue_tests {
     #[gpui::test]
     fn a_skipped_calendar_step_says_so(cx: &mut gpui::TestAppContext) {
         let (view, cx, _directory, runtime) = open_view(cx);
+        // A calendar read still on its way would put the count below back to none.
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+        cx.run_until_parked();
         view.update(cx, |view, cx| {
             view.go_to(Step::Calendar, cx);
             view.skip(cx);
@@ -1349,7 +1352,6 @@ mod continue_tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("onboarding-skipped-Calendar").is_none());
         assert!(cx.debug_bounds("onboarding-tick-Calendar").is_some());
-        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
