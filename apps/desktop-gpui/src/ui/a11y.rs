@@ -9,9 +9,30 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnyWindowHandle, App, ClickEvent, Context, FocusHandle, Global, MouseButton, Role,
-    SharedString, StatefulInteractiveElement, Toggled, Window, accesskit,
+    AnyWindowHandle, App, ClickEvent, Context, ElementId, FocusHandle, Global, Hsla,
+    InteractiveElement, MouseButton, ParentElement, Role, SharedString, StatefulInteractiveElement,
+    Styled, Toggled, Window, accesskit, div,
 };
+
+use crate::ui::theme::{Theme, theme};
+
+/// What sits behind a control's words while the Tab key is on it. Its colour is picked here and
+/// nowhere else: a wash of the text colour, three times as strong on an Ink button.
+pub fn keyboard_fill(colors: &Theme, on_ink: bool) -> Hsla {
+    let night = colors.background.l < 0.5;
+    let wash = if night { 0.12 } else { 0.10 };
+    colors
+        .foreground
+        .opacity(if on_ink { 3. * wash } else { wash })
+}
+
+/// The Tab stop kept for `id` between frames.
+pub fn tab_stop(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> FocusHandle {
+    window
+        .use_keyed_state(id.into(), cx, |_, cx| cx.focus_handle().tab_stop(true))
+        .read(cx)
+        .clone()
+}
 
 #[derive(Default)]
 struct BlockedWindows {
@@ -187,6 +208,52 @@ pub trait Accessible: StatefulInteractiveElement {
                 node.set_live(live);
                 apply_a11y_language(node, locale);
             })
+    }
+
+    /// Makes a button or row with an `on_click` a Tab stop with the soft fill. Return and Space
+    /// then press it (GPUI does that). Call it before adding children, so the fill lies behind
+    /// them. `on_ink` is for a filled Ink button.
+    fn keyboard_stop(
+        self,
+        id: impl Into<ElementId>,
+        on_ink: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self
+    where
+        Self: Styled + ParentElement,
+    {
+        let id = id.into();
+        let focus = tab_stop(id.clone(), window, cx);
+        self.track_focus(&focus)
+            .keyboard_filled(id, &focus, on_ink, window)
+    }
+
+    /// The soft fill alone, for a control that already has its focus handle. Call it before
+    /// adding children. A click never shows it.
+    fn keyboard_filled(
+        mut self,
+        id: impl Into<ElementId>,
+        focus: &FocusHandle,
+        on_ink: bool,
+        window: &Window,
+    ) -> Self
+    where
+        Self: Styled + ParentElement,
+    {
+        if !(focus.is_focused(window) && window.last_input_was_keyboard()) {
+            return self;
+        }
+        let id = id.into();
+        let mut fill = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .bg(keyboard_fill(&theme(window), on_ink))
+            .debug_selector(move || format!("keyboard-fill:{id}"));
+        fill.style().corner_radii = self.style().corner_radii.clone();
+        self.relative().child(fill)
     }
 
     /// The screen reader's press for a control that acts on mouse down: GPUI only wires

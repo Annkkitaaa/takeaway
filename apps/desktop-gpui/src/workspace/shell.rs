@@ -62,6 +62,9 @@ pub struct WorkspaceView {
     pub(super) library: Entity<LibraryView>,
     /// The getting started card on Home, while there is one.
     pub(super) getting_started: Option<crate::product::local::getting_started::Card>,
+    /// Home's "Coming up" card scrolls to the meeting the Tab key is on.
+    pub(super) coming_up_scroll: gpui::ScrollHandle,
+    pub(super) coming_up_focus: Option<usize>,
     pub(super) getting_started_load: Option<gpui::Task<()>>,
     pub(super) action_items: Entity<super::action_items::ActionItemsView>,
     pub(super) note: Entity<NoteView>,
@@ -363,6 +366,8 @@ impl WorkspaceView {
             focus,
             library,
             getting_started: None,
+            coming_up_scroll: Default::default(),
+            coming_up_focus: None,
             getting_started_load: None,
             action_items,
             note,
@@ -1380,6 +1385,24 @@ impl WorkspaceView {
                 .note
                 .update(cx, |note, cx| note.find_shortcut(event, window, cx))
         {
+            cx.stop_propagation();
+            return;
+        }
+        // Tab walks Home's buttons and rows. A note keeps it for the editor.
+        if event.keystroke.key == "tab"
+            && !modifiers.secondary(cx)
+            && !modifiers.alt
+            && !modifiers.control
+            && self.current_route() == Route::Empty
+            && !self.picker_open
+            && self.invite.is_none()
+            && !self.chat.read(cx).is_open()
+        {
+            if modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
             cx.stop_propagation();
             return;
         }

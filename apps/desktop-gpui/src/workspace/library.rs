@@ -1116,6 +1116,13 @@ impl gpui::Element for NowIndicatorLayer {
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.centre_row(window);
+        // The Tab key lands on the list: show the row the arrows start from.
+        if self.focus.is_focused(window)
+            && window.last_input_was_keyboard()
+            && self.selection.current().is_none()
+        {
+            self.selection.cursor = self.visible_sessions().first().cloned();
+        }
         let colors = theme(window);
         let (offset, remaining) = self.scroll_offset();
         let (chips, bottom_now) = self.chips(colors, cx);
@@ -1127,7 +1134,8 @@ impl Render for LibraryView {
             .a11y_group(gpui::Role::List, "Timeline")
             .size_full()
             .relative()
-            .track_focus(&self.focus)
+            // One Tab stop for the whole list, and none while it is empty.
+            .track_focus(&self.focus.clone().tab_stop(!self.keys.is_empty()))
             // Home clears the selection on a click elsewhere; a click in the list is not one,
             // so Command-click can add a second note.
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())

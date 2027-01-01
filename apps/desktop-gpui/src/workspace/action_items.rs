@@ -637,7 +637,8 @@ impl ActionItemsView {
                     open.text,
                     false,
                     !session_id.is_empty(),
-                    self.detail_focus.open.is_focused(window),
+                    &self.detail_focus.open,
+                    window,
                     colors,
                 )
                 .when(!session_id.is_empty(), |button| {
@@ -657,7 +658,8 @@ impl ActionItemsView {
                         send,
                         false,
                         can_send,
-                        self.detail_focus.reminders.is_focused(window),
+                        &self.detail_focus.reminders,
+                        window,
                         colors,
                     )
                     .when(can_send, |button| {
@@ -676,12 +678,13 @@ impl ActionItemsView {
         label: impl Into<SharedString>,
         primary: bool,
         enabled: bool,
-        focused: bool,
+        focus: &FocusHandle,
+        window: &Window,
         colors: &Theme,
     ) -> gpui::Stateful<gpui::Div> {
         let label = label.into();
         div()
-            .id(id)
+            .id(id.clone())
             .a11y_button(label.clone())
             .a11y_disabled(!enabled)
             .h(px(28.))
@@ -691,9 +694,7 @@ impl ActionItemsView {
             .justify_center()
             .rounded(radius::CONTROL)
             .border_1()
-            .border_color(if focused {
-                colors.ring
-            } else if primary {
+            .border_color(if primary {
                 colors.primary.opacity(0.)
             } else {
                 colors.border
@@ -719,6 +720,7 @@ impl ActionItemsView {
                         button.hover(|style| style.bg(colors.accent))
                     })
             })
+            .keyboard_filled(id, focus, primary, window)
             .child(label)
     }
 
@@ -846,24 +848,20 @@ impl ActionItemsView {
         let filter_button = |filter: Filter, index: usize, cx: &mut Context<Self>| {
             let label = crate::i18n::t_resolved(filter.label(), cx);
             let selected = self.filter == filter;
-            let focused = self.filter_focus[index].is_focused(window);
             let count = count_for(filter);
+            let element_id = SharedString::from(format!(
+                "action-items-filter-{}",
+                filter.label().to_lowercase()
+            ));
             div()
-                .id(SharedString::from(format!(
-                    "action-items-filter-{}",
-                    filter.label().to_lowercase()
-                )))
+                .id(element_id.clone())
                 .a11y_pressed(label.text, selected)
                 .a11y_language(label.locale)
                 .h(px(28.))
                 .px_3()
                 .rounded(radius::CONTROL)
                 .border_1()
-                .border_color(if focused {
-                    colors.ring
-                } else {
-                    colors.background.opacity(0.)
-                })
+                .border_color(colors.background.opacity(0.))
                 .flex()
                 .items_center()
                 .gap_1()
@@ -884,6 +882,7 @@ impl ActionItemsView {
                     this.completion_id = None;
                     cx.notify();
                 })
+                .keyboard_filled(element_id, &self.filter_focus[index], false, window)
                 .child(label.text)
                 .child(
                     div()
@@ -953,12 +952,6 @@ impl ActionItemsView {
         let selected = self.selected.as_deref() == Some(item.id.as_str());
         let done = item.done();
         let focus = self.row_focus.get(&item.id).cloned();
-        let toggle_focused = focus
-            .as_ref()
-            .is_some_and(|focus| focus.toggle.is_focused(window));
-        let open_focused = focus
-            .as_ref()
-            .is_some_and(|focus| focus.open.is_focused(window));
         let label = crate::i18n::t_resolved(
             if done {
                 "Mark as not done"
@@ -994,9 +987,7 @@ impl ActionItemsView {
             .py_2()
             .rounded(radius::LG)
             .border_1()
-            .border_color(if toggle_focused || open_focused {
-                colors.ring
-            } else if selected {
+            .border_color(if selected {
                 colors.primary.opacity(0.45)
             } else {
                 colors.border.opacity(0.65)
@@ -1019,20 +1010,25 @@ impl ActionItemsView {
                     .rounded(radius::CONTROL)
                     .cursor_pointer()
                     .when_some(toggle_focus, |box_, focus| {
+                        let fill_id = SharedString::from(format!("action-item-toggle-{toggle_id}"));
                         box_.a11y_keyboard_activate(&focus.toggle, cx, move |this, _, cx| {
                             if !this.saving {
                                 this.toggle_done(toggle_id.clone(), !done, cx);
                             }
                         })
+                        .keyboard_filled(
+                            fill_id,
+                            &focus.toggle,
+                            false,
+                            window,
+                        )
                     })
                     .child(
                         div()
                             .size(px(18.))
                             .rounded(px(4.))
                             .border_1()
-                            .border_color(if toggle_focused {
-                                colors.ring
-                            } else if done {
+                            .border_color(if done {
                                 colors.primary.opacity(0.)
                             } else {
                                 colors.input
@@ -1065,10 +1061,18 @@ impl ActionItemsView {
                     .flex_col()
                     .gap(px(1.))
                     .cursor_pointer()
+                    .rounded(radius::CONTROL)
                     .when_some(open_focus, |view, focus| {
+                        let fill_id = SharedString::from(format!("action-item-open-{id}"));
                         view.a11y_keyboard_activate(&focus.open, cx, move |this, _, cx| {
                             this.select(id.clone(), cx)
                         })
+                        .keyboard_filled(
+                            fill_id,
+                            &focus.open,
+                            false,
+                            window,
+                        )
                     })
                     .child(
                         div()
@@ -1157,7 +1161,6 @@ impl ActionItemsView {
                 .assignee_focus
                 .get(&(item.id.clone(), option.id.clone()))
                 .cloned();
-            let focused = focus.as_ref().is_some_and(|focus| focus.is_focused(window));
             div()
                 .id(SharedString::from(format!(
                     "action-item-assignee-{}-{}",
@@ -1169,9 +1172,7 @@ impl ActionItemsView {
                 .py_1()
                 .rounded(radius::CONTROL)
                 .border_1()
-                .border_color(if focused {
-                    colors.ring
-                } else if selected {
+                .border_color(if selected {
                     colors.primary
                 } else {
                     colors.border
@@ -1182,11 +1183,13 @@ impl ActionItemsView {
                 .cursor_pointer()
                 .hover(|style| style.bg(colors.accent))
                 .when_some(focus, |pill, focus| {
+                    let fill_id = SharedString::from(format!("action-item-assignee-{id}-{value}"));
                     pill.a11y_keyboard_activate(&focus, cx, move |this, _, cx| {
                         if !this.saving {
                             this.assign(id.clone(), value.clone(), cx);
                         }
                     })
+                    .keyboard_filled(fill_id, &focus, false, window)
                 })
                 .child(SharedString::from(option.name))
         };
@@ -1258,7 +1261,8 @@ impl ActionItemsView {
                             save.text,
                             true,
                             !self.saving,
-                            self.detail_focus.save.is_focused(window),
+                            &self.detail_focus.save,
+                            window,
                             colors,
                         )
                         .when(!self.saving, |button| {
@@ -1279,7 +1283,8 @@ impl ActionItemsView {
                             toggle.text,
                             false,
                             !self.saving,
-                            self.detail_focus.toggle.is_focused(window),
+                            &self.detail_focus.toggle,
+                            window,
                             colors,
                         )
                         .when(!self.saving, |button| {
@@ -1468,11 +1473,7 @@ impl Render for ActionItemsView {
                                 .justify_center()
                                 .rounded(radius::CONTROL)
                                 .border_1()
-                                .border_color(if self.retry_focus.is_focused(window) {
-                                    colors.ring
-                                } else {
-                                    colors.primary.opacity(0.)
-                                })
+                                .border_color(colors.primary.opacity(0.))
                                 .bg(colors.primary)
                                 .text_xs()
                                 .line_height(px(16.))
@@ -1487,6 +1488,12 @@ impl Render for ActionItemsView {
                                         this.load(cx);
                                         this.focus.focus(window, cx);
                                     },
+                                )
+                                .keyboard_filled(
+                                    "action-items-retry",
+                                    &self.retry_focus,
+                                    true,
+                                    window,
                                 )
                                 .child(retry.text),
                         ),
