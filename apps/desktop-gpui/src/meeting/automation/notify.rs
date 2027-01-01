@@ -221,7 +221,11 @@ fn stopped_for_sleep_with(session: &SessionId, resume: Option<&'static str>) -> 
         .title(crate::i18n::t_static(locale, "Recording stopped"))
         .message(crate::i18n::t_static(
             locale,
-            "Your Mac went to sleep. What was recorded is saved.",
+            if cfg!(target_os = "windows") {
+                "Your computer went to sleep. What was recorded is saved."
+            } else {
+                "Your Mac went to sleep. What was recorded is saved."
+            },
         ))
         .timeout(BRIEF)
         .source(NotificationSource::Session {
@@ -726,6 +730,14 @@ mod tests {
         );
         // The shipped banner's button says so and resumes.
         let shipped = stopped_for_sleep(&session);
+        assert_eq!(
+            shipped.message,
+            if cfg!(target_os = "windows") {
+                "Your computer went to sleep. What was recorded is saved."
+            } else {
+                "Your Mac went to sleep. What was recorded is saved."
+            }
+        );
         assert_eq!(shipped.action_label.as_deref(), Some("Resume recording"));
         assert_eq!(
             respond(Action::Accept, &context(&shipped)),

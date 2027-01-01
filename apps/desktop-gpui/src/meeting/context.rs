@@ -485,7 +485,14 @@ fn recording_pauses(metadata_json: &str) -> String {
     let mut lines = Vec::new();
     for (key, reason) in [
         ("pause_gaps", "Paused by the user"),
-        ("sleep_gaps", "Mac asleep"),
+        (
+            "sleep_gaps",
+            if cfg!(target_os = "windows") {
+                "Computer asleep"
+            } else {
+                "Mac asleep"
+            },
+        ),
     ] {
         for gap in metadata[key].as_array().into_iter().flatten() {
             let (Some(from), Some(to)) = (gap["from"].as_str(), gap["to"].as_str()) else {
@@ -565,6 +572,12 @@ pub(super) fn document_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const ASLEEP: &str = if cfg!(target_os = "windows") {
+        "Computer asleep"
+    } else {
+        "Mac asleep"
+    };
 
     #[test]
     fn summary_template_follows_the_enhancer_order() {
@@ -942,7 +955,7 @@ mod tests {
                 .recording_pauses
                 .contains("Paused by the user: 2026-12-16T17:00:00Z to 2026-12-16T17:03:00Z")
         );
-        assert!(paused_summary.user.recording_pauses.contains("Mac asleep"));
+        assert!(paused_summary.user.recording_pauses.contains(ASLEEP));
         let paused_chat = load(&runtime, SessionId("s-pauses".into())).await.unwrap();
         let Part::Text { text } = &paused_chat.history[0].parts[0] else {
             panic!("meeting context starts with its system prompt");
@@ -991,12 +1004,12 @@ mod tests {
             "- Ask about launch\n- Confirm owner"
         );
         assert!(!user.post_meeting_memo.contains("Paused by the user"));
-        assert!(!user.post_meeting_memo.contains("Mac asleep"));
+        assert!(!user.post_meeting_memo.contains(ASLEEP));
         assert!(
             user.recording_pauses
                 .contains("Paused by the user: 2026-12-16T17:00:00Z to 2026-12-16T17:03:00Z")
         );
-        assert!(user.recording_pauses.contains("Mac asleep"));
+        assert!(user.recording_pauses.contains(ASLEEP));
         let rendered = takeaway_template_app::render(takeaway_template_app::Template::EnhanceUser(
             Box::new(user),
         ))
