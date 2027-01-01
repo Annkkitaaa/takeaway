@@ -245,6 +245,10 @@ impl ProviderAdapter for HttpProvider {
                 if hosted && matches!(code, 401 | 403) {
                     return Err(failure("Sign in to continue."));
                 }
+                // Only here, on the AI request itself, does a 404 mean the model.
+                if code == 404 && !hosted {
+                    return Err(ModelFailure::NoModel.error());
+                }
                 // A 400 or 413 says why in its body; only a too-long prompt is read from it, and
                 // the body itself never reaches the screen. Other statuses keep their words
                 // (Provider returned HTTP 401, 429 and so on), which chat recognises exactly.
