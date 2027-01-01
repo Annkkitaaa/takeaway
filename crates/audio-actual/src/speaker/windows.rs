@@ -28,6 +28,10 @@ const ENDPOINT_POLL_INTERVAL: Duration = Duration::from_secs(2);
 // A meeting app can start rendering to a non-default endpoint after capture began. Requiring two
 // consecutive polls keeps a one-off system sound from bouncing the stream.
 const ENDPOINT_SWITCH_CONFIRMATIONS: u8 = 2;
+const DEFAULT_OUTPUT_POLL_INTERVAL: Duration = Duration::from_millis(250);
+// A new default output is followed without waiting for a second poll. Apps take a moment to move
+// their sound over, so these looks go on for about two seconds.
+const LOOKS_AFTER_DEFAULT_CHANGE: u8 = 8;
 
 pub struct SpeakerInput;
 
@@ -138,10 +142,13 @@ struct LoopbackCapture {
 }
 
 // Tracks which render endpoint `open_render_device` would pick and reports a switch once the pick
-// has stayed away from the captured endpoint for `ENDPOINT_SWITCH_CONFIRMATIONS` polls.
+// has stayed away from the captured endpoint for `ENDPOINT_SWITCH_CONFIRMATIONS` polls, or at once
+// when the pick is a default output that has just changed.
 struct EndpointFollower {
     current: String,
     pending: Option<(String, u8)>,
+    default: Option<String>,
+    looks_left: u8,
 }
 
 impl EndpointFollower {
@@ -149,7 +156,29 @@ impl EndpointFollower {
         Self {
             current,
             pending: None,
+            default: None,
+            looks_left: 0,
         }
+    }
+
+    fn switched_to(&mut self, current: String) {
+        self.current = current;
+        self.pending = None;
+        self.looks_left = 0;
+    }
+
+    /// Takes the default output and says whether to look for where sound plays now.
+    fn observe_default(&mut self, default: String) -> bool {
+        if self.default.as_ref().is_some_and(|known| *known != default) {
+            self.looks_left = LOOKS_AFTER_DEFAULT_CHANGE;
+        }
+        self.default = Some(default);
+        self.looks_left > 0
+    }
+
+    fn should_follow_default(&mut self, observed: &str) -> bool {
+        self.looks_left = self.looks_left.saturating_sub(1);
+        observed != self.current && self.default.as_deref() == Some(observed)
     }
 
     fn observe(&mut self, observed: String) -> Option<String> {
@@ -220,30 +249,37 @@ fn capture_audio_loop(
 
     let mut follower = EndpointFollower::new(capture.device_id.clone());
     let mut next_endpoint_poll = Instant::now() + ENDPOINT_POLL_INTERVAL;
+    let mut next_default_poll = Instant::now();
     let mut temp_queue = VecDeque::new();
     let mut scratch = vec![0.0f32; crate::rt_ring::DEFAULT_SCRATCH_LEN];
 
     while running.load(Ordering::Acquire) {
-        if Instant::now() >= next_endpoint_poll {
+        let mut switch_to = None;
+        if Instant::now() >= next_default_poll {
+            next_default_poll = Instant::now() + DEFAULT_OUTPUT_POLL_INTERVAL;
+            switch_to = poll_default_output_change(&enumerator, &mut follower);
+        }
+        if switch_to.is_none() && Instant::now() >= next_endpoint_poll {
             next_endpoint_poll = Instant::now() + ENDPOINT_POLL_INTERVAL;
-            if let Some(device) = poll_render_endpoint_switch(&enumerator, &mut follower) {
-                match open_loopback_capture(device) {
-                    Ok(next) => {
-                        let _ = capture.audio_client.stop_stream();
-                        capture = next;
-                        follower = EndpointFollower::new(capture.device_id.clone());
-                        tracing::info!(
-                            takeaway.audio.sample_rate_hz = capture.format.sample_rate,
-                            device = ?capture.device_name,
-                            "wasapi_loopback_endpoint_switched"
-                        );
-                    }
-                    Err(err) => {
-                        tracing::warn!(
-                            error = %err,
-                            "wasapi_loopback_endpoint_switch_failed_keeping_current"
-                        );
-                    }
+            switch_to = poll_render_endpoint_switch(&enumerator, &mut follower);
+        }
+        if let Some(device) = switch_to {
+            match open_loopback_capture(device) {
+                Ok(next) => {
+                    let _ = capture.audio_client.stop_stream();
+                    capture = next;
+                    follower.switched_to(capture.device_id.clone());
+                    tracing::info!(
+                        takeaway.audio.sample_rate_hz = capture.format.sample_rate,
+                        device = ?capture.device_name,
+                        "wasapi_loopback_endpoint_switched"
+                    );
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        error = %err,
+                        "wasapi_loopback_endpoint_switch_failed_keeping_current"
+                    );
                 }
             }
         }
@@ -280,6 +316,19 @@ fn capture_audio_loop(
     let _ = capture.audio_client.stop_stream();
 
     Ok(())
+}
+
+fn poll_default_output_change(
+    enumerator: &DeviceEnumerator,
+    follower: &mut EndpointFollower,
+) -> Option<Device> {
+    let default = enumerator.get_default_device(&Direction::Render).ok()?;
+    if !follower.observe_default(default.get_id().ok()?) {
+        return None;
+    }
+    let device = open_render_device(enumerator).ok()?;
+    let device_id = device.get_id().ok()?;
+    follower.should_follow_default(&device_id).then_some(device)
 }
 
 fn poll_render_endpoint_switch(
@@ -557,6 +606,51 @@ mod tests {
         assert_eq!(
             follower.observe("headset".into()),
             Some("headset".to_string())
+        );
+    }
+
+    fn follower_with_new_default() -> EndpointFollower {
+        let mut follower = EndpointFollower::new("speakers".into());
+        assert!(!follower.observe_default("speakers".into()));
+        assert!(follower.observe_default("headset".into()));
+        follower
+    }
+
+    #[test]
+    fn a_new_default_output_is_followed_at_once() {
+        let mut follower = follower_with_new_default();
+        assert!(follower.should_follow_default("headset"));
+        follower.switched_to("headset".into());
+        assert!(!follower.observe_default("headset".into()));
+    }
+
+    #[test]
+    fn a_new_default_output_is_followed_once_the_sound_moves_there() {
+        let mut follower = follower_with_new_default();
+        assert!(!follower.should_follow_default("speakers"));
+        assert!(follower.observe_default("headset".into()));
+        assert!(follower.should_follow_default("headset"));
+    }
+
+    #[test]
+    fn looking_for_a_new_default_output_ends() {
+        let mut follower = follower_with_new_default();
+        for _ in 0..LOOKS_AFTER_DEFAULT_CHANGE {
+            assert!(follower.observe_default("headset".into()));
+            assert!(!follower.should_follow_default("speakers"));
+        }
+        assert!(!follower.observe_default("headset".into()));
+    }
+
+    #[test]
+    fn sound_on_another_output_still_needs_two_polls_after_a_new_default() {
+        let mut follower = follower_with_new_default();
+        assert!(!follower.should_follow_default("monitor"));
+        assert_eq!(follower.observe("monitor".into()), None);
+        assert!(!follower.should_follow_default("monitor"));
+        assert_eq!(
+            follower.observe("monitor".into()),
+            Some("monitor".to_string())
         );
     }
 
