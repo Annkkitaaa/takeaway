@@ -34,6 +34,14 @@ pub(crate) fn is_local_provider(provider: &str, base_url: &str) -> bool {
         .is_ok_and(|url| crate::product::providers::is_private_network_url(&url))
 }
 
+/// Whether a 404 from the AI request is about the model: only at the company's own address. A
+/// server someone runs, or an address they typed, answers 404 for a wrong address too.
+fn at_own_address(provider: &str, base_url: &str) -> bool {
+    default_base(provider)
+        .is_some_and(|own| own.trim_end_matches('/') == base_url.trim().trim_end_matches('/'))
+        && !is_local_provider(provider, base_url)
+}
+
 fn request_timeout(provider: &str, base_url: &str) -> Duration {
     // A Takeaway server someone runs themselves may sit in front of their own slow model.
     let own_server = provider == "takeaway"
@@ -229,11 +237,7 @@ impl ProviderAdapter for HttpProvider {
         }
         let timeout = self.timeout;
         let hosted = self.connection.provider == "takeaway";
-        // A 404 is about the model only at a company's own service. A server someone runs, or
-        // an address they typed, answers 404 for a wrong address too.
-        let keyed_service = !hosted
-            && self.connection.provider != "custom"
-            && !is_local_provider(&self.connection.provider, &self.connection.base_url);
+        let own_address = at_own_address(&self.connection.provider, &self.connection.base_url);
         Box::pin(async move {
             if body.to_string().len() > MAX_TEXT {
                 return Err(failure("Provider input exceeds context limit."));
@@ -245,7 +249,7 @@ impl ProviderAdapter for HttpProvider {
                         .map_err(|_| failure("Provider connection failed."))?,
             };
             if !response.status().is_success() {
-                return Err(refused(response, hosted, keyed_service, timeout).await);
+                return Err(refused(response, hosted, own_address, timeout).await);
             }
             let state = StreamState {
                 source: response
@@ -301,7 +305,7 @@ impl ProviderAdapter for HttpProvider {
 async fn refused(
     response: reqwest::Response,
     hosted: bool,
-    keyed_service: bool,
+    own_address: bool,
     timeout: Duration,
 ) -> ServiceError {
     let code = response.status().as_u16();
@@ -310,7 +314,7 @@ async fn refused(
         return failure("Sign in to continue.");
     }
     // Only here, on the AI request itself, does a 404 mean the model.
-    if code == 404 && keyed_service {
+    if code == 404 && own_address {
         return ModelFailure::NoModel.error();
     }
     // A 400 or 413 says why in its body; only a too-long prompt is read from it, and
@@ -1324,6 +1328,38 @@ mod tests {
             .err()
             .unwrap()
             .to_string()
+    }
+
+    #[test]
+    fn only_the_companys_own_address_says_to_choose_another_model() {
+        for (provider, address) in [
+            ("openai", "https://api.openai.com/v1"),
+            ("openai", "https://api.openai.com/v1/"),
+            (
+                "google_generative_ai",
+                "https://generativelanguage.googleapis.com/v1beta",
+            ),
+        ] {
+            assert!(at_own_address(provider, address), "{provider} {address}");
+        }
+        for (provider, address) in [
+            ("openai", "https://api.example.test/v1"),
+            ("azure_openai", "https://api.example.test/openai"),
+            ("custom", "https://api.openai.com/v1"),
+            ("takeaway", "https://api.example.test/v1"),
+            ("ollama", "http://127.0.0.1:11434/v1"),
+        ] {
+            assert!(!at_own_address(provider, address), "{provider} {address}");
+        }
+        const SAID: &str =
+            "This model isn't available with your key. Choose another one in Settings.";
+        // The summary screen shows the error as it is, chat shows the failure's sentence.
+        let words = ModelFailure::NoModel.error().to_string();
+        assert_eq!(words, SAID);
+        assert_eq!(
+            ModelFailure::of(&words).map(ModelFailure::sentence),
+            Some(SAID)
+        );
     }
 
     #[tokio::test]
