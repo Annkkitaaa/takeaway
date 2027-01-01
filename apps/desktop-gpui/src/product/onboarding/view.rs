@@ -268,9 +268,17 @@ impl OnboardingView {
     }
 
     fn step_next(&mut self, cx: &mut Context<Self>) {
-        if let Some(step) = next(self.steps, self.current) {
-            self.go_to(step, cx);
+        let Some(mut step) = next(self.steps, self.current) else {
+            return;
+        };
+        if step == Step::Calendar
+            && !self.calendar_to_connect(self.macos)
+            && let Some(after) = next(self.steps, step)
+        {
+            self.state.skipped_calendar = true;
+            step = after;
         }
+        self.go_to(step, cx);
     }
 
     fn advance(&mut self, cx: &mut Context<Self>) {
