@@ -859,13 +859,7 @@ impl ProviderView {
             .and_then(|value| value["base_url"].as_str())
             .filter(|base| !base.is_empty())
             .map(str::to_owned)
-            .or_else(|| {
-                catalog(self.kind)
-                    .iter()
-                    .find(|info| info.id == provider)
-                    .map(|info| info.base_url.to_owned())
-            })
-            .unwrap_or_default()
+            .unwrap_or_else(|| self.catalog_base(provider))
     }
 
     fn configured(&self, provider: &str) -> bool {
