@@ -1327,28 +1327,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_model_the_key_cannot_use_says_to_choose_another() {
-        const SAID: &str =
-            "This model isn't available with your key. Choose another one in Settings.";
-        const AS_TODAY: &str = "Provider returned HTTP 404.";
-        // The summary screen shows the error as it is, chat shows the failure's sentence.
-        let missing = not_found("google_generative_ai", "api.example.test").await;
-        assert_eq!(missing, SAID);
-        assert_eq!(
-            ModelFailure::of(&missing).map(ModelFailure::sentence),
-            Some(SAID)
-        );
-        // The hosted service has no key of the person's, and for a typed or local address a
+    async fn a_404_away_from_the_companys_own_address_keeps_the_old_line() {
+        // The hosted service has no key of the person's, and at a typed or local address a
         // 404 may be the address.
         for (provider, host) in [
             ("takeaway", "api.example.test"),
             ("custom", "api.example.test"),
             ("ollama", "api.example.test"),
+            ("openai", "api.example.test"),
+            ("azure_openai", "api.example.test"),
             ("openai", "127.0.0.1"),
         ] {
             assert_eq!(
                 not_found(provider, host).await,
-                AS_TODAY,
+                "Provider returned HTTP 404.",
                 "{provider} {host}"
             );
         }
