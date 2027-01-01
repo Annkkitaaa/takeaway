@@ -849,13 +849,11 @@ impl ActionItemsView {
             let label = crate::i18n::t_resolved(filter.label(), cx);
             let selected = self.filter == filter;
             let count = count_for(filter);
-            // Small grey words on the page colour are too faint on the Tab key's fill.
-            let words = if selected
-                || crate::ui::a11y::keyboard_fill_shows(&self.filter_focus[index], window)
-            {
+            let filled = crate::ui::a11y::keyboard_fill_shows(&self.filter_focus[index], window);
+            let words = if selected {
                 colors.foreground
             } else {
-                colors.muted_foreground
+                crate::ui::a11y::words_on_fill(colors.muted_foreground, filled, colors)
             };
             let element_id = SharedString::from(format!(
                 "action-items-filter-{}",
@@ -956,17 +954,11 @@ impl ActionItemsView {
         let selected = self.selected.as_deref() == Some(item.id.as_str());
         let done = item.done();
         let focus = self.row_focus.get(&item.id).cloned();
-        // Small grey words on the page colour are too faint on the Tab key's fill. A selected
-        // row lies on the card colour, where they still read.
-        let grey = if !selected
-            && focus
-                .as_ref()
-                .is_some_and(|focus| crate::ui::a11y::keyboard_fill_shows(&focus.open, window))
-        {
-            colors.foreground
-        } else {
-            colors.muted_foreground
-        };
+        let filled = focus
+            .as_ref()
+            .is_some_and(|focus| crate::ui::a11y::keyboard_fill_shows(&focus.open, window));
+        let grey = crate::ui::a11y::words_on_fill(colors.muted_foreground, filled, colors);
+        let green = crate::ui::a11y::words_on_fill(colors.success, filled, colors);
         let label = crate::i18n::t_resolved(
             if done {
                 "Mark as not done"
@@ -1124,7 +1116,7 @@ impl ActionItemsView {
                                         .text_size(px(11.))
                                         .line_height(px(16.))
                                         .font_weight(crate::ui::theme::MEDIUM)
-                                        .text_color(colors.success)
+                                        .text_color(green)
                                         .a11y_language(done_label.locale)
                                         .child(done_label.text),
                                     just_completed,

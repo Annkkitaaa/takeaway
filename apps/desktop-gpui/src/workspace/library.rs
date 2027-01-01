@@ -594,7 +594,9 @@ impl LibraryView {
                 .pb(px(below))
                 .child(div().h(px(1.)).w_full())
                 .into_any_element(),
-            Some(Row::Item { item, .. }) => self.render_item(item, date_grouping, colors, cx),
+            Some(Row::Item { item, .. }) => {
+                self.render_item(item, date_grouping, colors, window, cx)
+            }
         }
     }
 
@@ -703,11 +705,12 @@ impl LibraryView {
         item: usize,
         date_grouping: bool,
         colors: Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let entry = self.row_entry(item, date_grouping);
         let look = self.row_look(&entry, colors, cx);
-        let content = self.row_content(&entry, &look, colors, cx);
+        let content = self.row_content(&entry, &look, colors, window, cx);
         let row::RowLook {
             live,
             amplitude,

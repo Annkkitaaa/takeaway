@@ -276,6 +276,7 @@ fn tab_reaches_the_meeting_list_and_return_opens_a_note(cx: &mut TestAppContext)
     tab(cx, "tab");
     // The list starts on its first note, so one Down is on the second.
     tab(cx, "down");
+    assert!(cx.debug_bounds("keyboard-fill:older").is_some());
     cx.simulate_keystrokes("enter");
     until(cx, "the note did not open", |cx| {
         route(&home, cx) == Route::Session(SessionId("older".into()))

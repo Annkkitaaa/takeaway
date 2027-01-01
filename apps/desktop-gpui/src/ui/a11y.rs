@@ -31,6 +31,12 @@ pub fn keyboard_fill_shows(focus: &FocusHandle, window: &Window) -> bool {
     focus.is_focused(window) && window.last_input_was_keyboard()
 }
 
+/// The colour for small grey or green words a fill can lie behind: they are too faint on it, so
+/// they take the text colour while it is on.
+pub fn words_on_fill(words: Hsla, filled: bool, colors: &Theme) -> Hsla {
+    if filled { colors.foreground } else { words }
+}
+
 /// The Tab stop kept for `id` between frames.
 pub fn tab_stop(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> FocusHandle {
     window
@@ -704,5 +710,21 @@ mod tests {
 
         press_and_release(cx, "space");
         assert_eq!(view.read_with(cx, |view, _| view.activations), 2);
+    }
+}
+
+#[cfg(test)]
+mod words_on_fill_tests {
+    use super::words_on_fill;
+    use crate::ui::theme::Theme;
+
+    #[test]
+    fn grey_and_green_words_turn_dark_only_under_the_fill() {
+        for colors in [Theme::light(), Theme::dark()] {
+            for words in [colors.muted_foreground, colors.success] {
+                assert_eq!(words_on_fill(words, true, &colors), colors.foreground);
+                assert_eq!(words_on_fill(words, false, &colors), words);
+            }
+        }
     }
 }
