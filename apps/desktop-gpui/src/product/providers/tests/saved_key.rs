@@ -123,9 +123,26 @@ fn the_box_says_a_key_is_saved_without_showing_or_reading_it_aloud(cx: &mut Test
     const SAVED: &str = "Key saved. Enter a new one to replace it.";
     let fixture = fixture(cx);
     let view = fixture.view.clone();
-    // The read that may put up a macOS prompt is never used to look for a key.
+    // Looking for a saved key never lets macOS put up a dialog.
+    let dialogs: Arc<std::sync::Mutex<Vec<bool>>> = Default::default();
+    let seen = dialogs.clone();
     view.update(cx, |view, cx| {
-        view.services.secret = Arc::new(|_, _| panic!("looked for a saved key with a prompt"));
+        let read = view.services.secret.clone();
+        view.services.secret = Arc::new(move |kind, provider| {
+            let look = read(kind, provider);
+            let seen = seen.clone();
+            Box::pin(async move {
+                #[cfg(target_os = "macos")]
+                let allowed =
+                    security_framework::os::macos::keychain::SecKeychain::user_interaction_allowed(
+                    )
+                    .unwrap();
+                #[cfg(not(target_os = "macos"))]
+                let allowed = false;
+                seen.lock().unwrap().push(allowed);
+                look.await
+            })
+        });
         view.expanded = Some("deepgram");
         view.restore_card(cx);
     });
@@ -133,9 +150,11 @@ fn the_box_says_a_key_is_saved_without_showing_or_reading_it_aloud(cx: &mut Test
         view.read_with(cx, |view, cx| {
             let input = view.secret.read(cx);
             assert_eq!(input.buffer.text, "", "the key stays out of the box");
-            input.placeholder().to_owned()
+            input.placeholder.to_string()
         })
     };
+    fixture.settle(cx);
+    assert_eq!(*dialogs.lock().unwrap(), [false]);
     assert_eq!(hint(cx), "Enter your API key");
     view.update(cx, |view, cx| {
         view.secret

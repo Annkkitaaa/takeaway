@@ -406,7 +406,7 @@ pub struct TextInput {
     pub buffer: TextBuffer,
     focus: FocusHandle,
     layout: Option<(Bounds<Pixels>, ShapedLine)>,
-    placeholder: String,
+    pub(crate) placeholder: String,
     /// The accessible name (`aria-label`); without it a screen reader reads the
     /// placeholder.
     label: Option<SharedString>,
@@ -539,11 +539,6 @@ impl TextInput {
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
         self
-    }
-
-    #[cfg(test)]
-    pub fn placeholder(&self) -> &str {
-        &self.placeholder
     }
 
     pub fn set_placeholder(&mut self, placeholder: impl Into<String>) {

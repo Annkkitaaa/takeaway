@@ -1,4 +1,5 @@
 mod edits;
+mod saved_key;
 mod view;
 
 use std::collections::BTreeMap;
@@ -901,58 +902,6 @@ impl ProviderView {
             .update(cx, |input, cx| input.set_text(String::new(), cx));
         self.dirty_card = false;
         self.check_saved_key(cx);
-    }
-
-    fn set_key_saved(&mut self, saved: bool, cx: &mut Context<Self>) {
-        self.key_saved = saved;
-        let hint = if saved {
-            crate::i18n::t("Key saved. Enter a new one to replace it.", cx)
-        } else {
-            crate::i18n::t("Enter your API key", cx)
-        };
-        self.secret.update(cx, |input, cx| {
-            input.set_placeholder(hint);
-            cx.notify();
-        });
-    }
-
-    /// Only whether the open card has a key. The key itself never reaches the box.
-    fn check_saved_key(&mut self, cx: &mut Context<Self>) {
-        let kind = self.kind;
-        let Some(provider) = self.expanded else {
-            return self.set_key_saved(false, cx);
-        };
-        let in_row = self
-            .snapshot
-            .as_ref()
-            .is_some_and(|snapshot| snapshot.has_stored_api_key(kind, provider));
-        self.set_key_saved(in_row, cx);
-        if in_row {
-            return;
-        }
-        let read = self.services.secret_quiet.clone();
-        let Ok(reply) = self
-            .services
-            .runtime
-            .service(move |_| read(kind, provider.to_owned()))
-        else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            // A keychain that would have to ask fails here, and the box keeps its usual words.
-            let Ok(Some(key)) = reply.receive().await else {
-                return;
-            };
-            if key.trim().is_empty() {
-                return;
-            }
-            let _ = this.update(cx, |this, cx| {
-                if this.kind == kind && this.expanded == Some(provider) {
-                    this.set_key_saved(true, cx);
-                }
-            });
-        })
-        .detach();
     }
 
     fn is_local_model_installed(&self, model_id: &str) -> bool {
@@ -2080,7 +2029,7 @@ mod tests {
         > = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
         let keyring_read = keyring.clone();
         let keyring_write = keyring.clone();
-        let mut services = ProviderServices {
+        let services = ProviderServices {
             runtime: runtime.clone(),
             api_url: String::new(),
             cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
@@ -2100,7 +2049,6 @@ mod tests {
                     .map_err(failure)
                 })
             }),
-            secret_quiet: Arc::new(|_, _| Box::pin(async { Ok(None) })),
             secret_write: Arc::new(move |kind, provider, value| {
                 let keyring = keyring_write.clone();
                 Box::pin(async move {
@@ -2114,7 +2062,6 @@ mod tests {
                 })
             }),
         };
-        services.secret_quiet = services.secret.clone();
         let view = cx.new(|cx| ProviderView::new(services.clone(), cx));
         let fixture = Fixture {
             view,

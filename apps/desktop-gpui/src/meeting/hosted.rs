@@ -237,7 +237,6 @@ mod account_tests {
                 local: Arc::new(|_| Box::pin(async { Ok(String::new()) })),
                 on_device: Arc::new(|| Box::pin(async { Default::default() })),
                 secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
-                secret_quiet: Arc::new(|_, _| Box::pin(async { Ok(None) })),
                 secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
             };
             super::fresh_tokens(services.clone(), &BatchProvider::Soniqo).await;

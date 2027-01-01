@@ -579,7 +579,6 @@ impl NativeServices {
                 })
             }),
             secret: crate::meeting::config::keyring_secrets(identifier.into()),
-            secret_quiet: crate::meeting::config::quiet_keyring_secrets(identifier.into()),
             secret_write: crate::meeting::config::keyring_writer(identifier.into()),
         };
         let local = Arc::new(LocalServices {
