@@ -67,6 +67,23 @@ Tests use temporary databases. Recording tests use `crates/audio-mock`, and `.ca
 cargo test --locked --test a11y
 ```
 
+## Quick check on Windows
+
+After you change the Windows app, try these. It takes about five minutes.
+
+Set up your PC with [Run it on Windows](../../CONTRIBUTING.md#run-it-on-windows) first. Then run the app with a test profile, and sign in or choose a transcription provider in Settings.
+
+```powershell
+cargo run --locked -- --profile C:\takeaway-test
+```
+
+1. The window opens. Minimise, maximise and close work.
+2. Write a made-up note, quit and open the app again. The note is still there.
+3. Switch between light and dark. Both look right.
+4. Close the window. Double-click the tray icon and the window opens again. Right-click it and choose **Quit**, and the app closes.
+5. Start the app again. Run the same command again in a second terminal. It shows the first window and doesn't open another.
+6. Put on headphones, play a video and record for one minute while you speak. Play the recording. Both your voice and the video are in it.
+
 ## Render the screens
 
 `tests/screens.rs` renders the app's screens to PNG files without opening a window. It seeds a library from `tests/screens/*.sql`, applied in name order. It does nothing unless `TAKEAWAY_SCREENS_DIR` is set, so a plain `cargo test` skips it.
