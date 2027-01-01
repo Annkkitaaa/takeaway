@@ -80,3 +80,40 @@ fn clearing_a_typed_key_leaves_nothing_unsaved(cx: &mut TestAppContext) {
     assert!(!view.read_with(cx, |view, cx| view.has_unsaved(cx)));
     fixture.shutdown();
 }
+
+#[gpui::test]
+fn clearing_the_address_leaves_nothing_unsaved(cx: &mut TestAppContext) {
+    let fixture = fixture(cx);
+    let view = fixture.view.clone();
+    view.update(cx, |view, cx| {
+        view.expanded = Some("deepgram");
+        view.restore_card(cx);
+        view.base.update(cx, |input, cx| {
+            input.set_text(String::new(), cx);
+            cx.emit(InputEvent::Changed);
+        });
+    });
+    cx.run_until_parked();
+    assert!(!view.read_with(cx, |view, cx| view.has_unsaved(cx)));
+    fixture.shutdown();
+}
+
+#[gpui::test]
+fn clearing_a_typed_model_leaves_nothing_unsaved(cx: &mut TestAppContext) {
+    let fixture = fixture(cx);
+    let view = fixture.view.clone();
+    let type_model = |text: &'static str, cx: &mut TestAppContext| {
+        view.update(cx, |view, cx| {
+            view.model.update(cx, |input, cx| {
+                input.set_text(text.into(), cx);
+                cx.emit(InputEvent::Changed);
+            });
+        });
+        cx.run_until_parked();
+    };
+    type_model("half-typed", cx);
+    assert!(view.read_with(cx, |view, cx| view.has_unsaved(cx)));
+    type_model("", cx);
+    assert!(!view.read_with(cx, |view, cx| view.has_unsaved(cx)));
+    fixture.shutdown();
+}

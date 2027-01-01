@@ -588,11 +588,16 @@ impl ProviderView {
             .map(|input| {
                 cx.subscribe(input, |this, input, event, cx| match event {
                     InputEvent::Changed => {
+                        // Typing back what was there, or clearing the box, is no edit, so
+                        // the page can be left. A save in flight keeps it dirty.
                         if input == this.model {
-                            this.dirty_choice = true;
+                            let text = &this.model.read(cx).buffer.text;
+                            this.dirty_choice = this.operation.is_some()
+                                || (!text.is_empty() && *text != this.current("model"));
                             this.manual_model = true;
                         } else {
-                            this.dirty_card = true;
+                            this.dirty_card =
+                                this.operation.is_some() || this.has_unsaved_card_edits(cx);
                         }
                         this.generation = this.generation.wrapping_add(1);
                         cx.notify();
@@ -686,12 +691,13 @@ impl ProviderView {
     }
 
     fn has_unsaved_card_edits(&self, cx: &gpui::App) -> bool {
-        self.dirty_card
-            || self.base.read(cx).buffer.text
+        let base = &self.base.read(cx).buffer.text;
+        (!base.is_empty()
+            && *base
                 != self
                     .expanded
                     .map(|id| self.stored_base(id))
-                    .unwrap_or_default()
+                    .unwrap_or_default())
             || !self.secret.read(cx).buffer.text.is_empty()
             || [&self.base, &self.secret]
                 .into_iter()
