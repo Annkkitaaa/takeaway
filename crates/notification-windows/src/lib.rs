@@ -14,4 +14,4 @@ pub use callbacks::{
 };
 
 #[cfg(target_os = "windows")]
-pub use r#impl::{dismiss_all, show};
+pub use r#impl::{dismiss, dismiss_all, show};

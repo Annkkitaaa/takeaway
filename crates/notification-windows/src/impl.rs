@@ -48,6 +48,7 @@ const TIMER_ID: usize = 1;
 
 enum Command {
     Show(Box<Notification>),
+    Dismiss(String),
     DismissAll,
 }
 
@@ -270,10 +271,9 @@ impl NotificationManager {
         }
     }
 
-    fn handle_click(&mut self, hwnd: HWND, x: i32, y: i32) {
-        let Some(instance) = self.instance_by_hwnd_mut(hwnd) else {
-            return;
-        };
+    /// Returns the options menu the click asks for. The caller opens it after the manager is free.
+    fn handle_click(&mut self, hwnd: HWND, x: i32, y: i32) -> Option<OptionsMenu> {
+        let instance = self.instance_by_hwnd_mut(hwnd)?;
         let target = instance.layout.action_hit(&instance.payload, x, y);
         let key = instance.key.clone();
         match target {
@@ -282,18 +282,16 @@ impl NotificationManager {
                 callbacks::accept(key.clone());
                 self.dismiss(&key, DismissReason::Action);
             }
-            HitTarget::Options => self.show_options_menu(hwnd),
+            HitTarget::Options => return self.options_menu(hwnd),
             HitTarget::Footer => {
                 callbacks::footer_action(key.clone());
                 self.dismiss(&key, DismissReason::Action);
             }
             HitTarget::Collapse => self.toggle_expanded(hwnd),
             HitTarget::Body => {
-                let Some(instance) = self.instance_by_hwnd_mut(hwnd) else {
-                    return;
-                };
+                let instance = self.instance_by_hwnd_mut(hwnd)?;
                 if instance.payload.has_options() {
-                    self.show_options_menu(hwnd);
+                    return self.options_menu(hwnd);
                 } else if instance.payload.has_expandable_content() || instance.is_expanded {
                     self.toggle_expanded(hwnd);
                 } else {
@@ -302,6 +300,7 @@ impl NotificationManager {
                 }
             }
         }
+        None
     }
 
     fn toggle_expanded(&mut self, hwnd: HWND) {
@@ -342,42 +341,52 @@ impl NotificationManager {
         }
     }
 
-    fn show_options_menu(&mut self, hwnd: HWND) {
-        let Some(instance) = self.instance_by_hwnd_mut(hwnd) else {
-            return;
-        };
-        let semantic_menu = instance.payload.action_menu.clone();
-        let options = match instance.payload.primary_action() {
+    fn options_menu(&mut self, hwnd: HWND) -> Option<OptionsMenu> {
+        let payload = &self.instance_by_hwnd_mut(hwnd)?.payload;
+        let semantic_menu = payload.action_menu.as_ref();
+        let mut labels = match payload.primary_action() {
             PrimaryAction::Options(options) => options.to_vec(),
-            PrimaryAction::Accept { .. } if semantic_menu.is_some() => {
-                vec![semantic_menu.as_ref().unwrap().label.clone()]
-            }
-            PrimaryAction::Accept { .. } => return,
+            PrimaryAction::Accept { .. } => vec![semantic_menu?.label.clone()],
         };
-        let key = instance.key.clone();
-        let menu = unsafe { CreatePopupMenu().ok() };
-        let Some(menu) = menu else {
+        if semantic_menu.is_none() {
+            labels.push("Create New Note...".to_string());
+        }
+        Some(OptionsMenu { hwnd, labels })
+    }
+
+    fn choose_option(&mut self, hwnd: HWND, index: i32) {
+        // The pop-up may have closed while its menu was open.
+        let Some(key) = self
+            .instance_by_hwnd_mut(hwnd)
+            .map(|instance| instance.key.clone())
+        else {
             return;
         };
-        for (index, option) in options.iter().enumerate() {
-            let mut text = wide(option);
+        callbacks::option_selected(key.clone(), index);
+        self.dismiss(&key, DismissReason::Action);
+    }
+}
+
+struct OptionsMenu {
+    hwnd: HWND,
+    labels: Vec<String>,
+}
+
+impl OptionsMenu {
+    /// `TrackPopupMenu` runs its own message loop, so `wndproc` is called again while the menu is
+    /// open. `MANAGER` must not be borrowed here.
+    fn open(self) {
+        let Some(menu) = (unsafe { CreatePopupMenu().ok() }) else {
+            return;
+        };
+        for (index, label) in self.labels.iter().enumerate() {
+            let text = wide(label);
             unsafe {
-                let _ = AppendMenuW(menu, MF_STRING, index + 1, PCWSTR(text.as_mut_ptr()));
-            }
-        }
-        if semantic_menu.is_none() {
-            let mut create_new = wide("Create New Note...");
-            unsafe {
-                let _ = AppendMenuW(
-                    menu,
-                    MF_STRING,
-                    options.len() + 1,
-                    PCWSTR(create_new.as_mut_ptr()),
-                );
+                let _ = AppendMenuW(menu, MF_STRING, index + 1, PCWSTR(text.as_ptr()));
             }
         }
         let mut cursor = POINT::default();
-        unsafe {
+        let selected = unsafe {
             let _ = GetCursorPos(&mut cursor);
             let selected = TrackPopupMenu(
                 menu,
@@ -385,14 +394,18 @@ impl NotificationManager {
                 cursor.x,
                 cursor.y,
                 None,
-                hwnd,
+                self.hwnd,
                 None,
             );
             let _ = DestroyMenu(menu);
-            if selected.0 > 0 {
-                callbacks::option_selected(key.clone(), selected.0 - 1);
-                self.dismiss(&key, DismissReason::Action);
-            }
+            selected.0
+        };
+        if selected > 0 {
+            MANAGER.with(|manager| manager.borrow_mut().choose_option(self.hwnd, selected - 1));
+        }
+        // The menu's loop drops the thread messages that announce commands, so look again.
+        unsafe {
+            let _ = PostThreadMessageW(GetCurrentThreadId(), WM_APP, WPARAM(0), LPARAM(0));
         }
     }
 }
@@ -442,6 +455,9 @@ fn ui_thread(rx: Receiver<Command>, ready: Sender<()>) {
                 while let Ok(command) = rx.try_recv() {
                     MANAGER.with(|manager| match command {
                         Command::Show(notification) => manager.borrow_mut().show(*notification),
+                        Command::Dismiss(key) => manager
+                            .borrow_mut()
+                            .dismiss(&key, DismissReason::Superseded),
                         Command::DismissAll => manager.borrow_mut().dismiss_all(),
                     });
                 }
@@ -527,7 +543,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_LBUTTONUP => {
             let x = loword(lparam);
             let y = hiword(lparam);
-            MANAGER.with(|manager| manager.borrow_mut().handle_click(hwnd, x, y));
+            let menu = MANAGER.with(|manager| manager.borrow_mut().handle_click(hwnd, x, y));
+            if let Some(menu) = menu {
+                menu.open();
+            }
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
@@ -881,6 +900,10 @@ fn work_area() -> (i32, i32, i32, i32) {
 
 pub fn show(notification: &Notification) {
     send_command(Command::Show(Box::new(notification.clone())));
+}
+
+pub fn dismiss(key: &str) {
+    send_command(Command::Dismiss(key.to_string()));
 }
 
 pub fn dismiss_all() {
