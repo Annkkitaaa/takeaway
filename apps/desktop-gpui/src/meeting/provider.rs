@@ -229,6 +229,11 @@ impl ProviderAdapter for HttpProvider {
         }
         let timeout = self.timeout;
         let hosted = self.connection.provider == "takeaway";
+        // A 404 is about the model only at a company's own service. A server someone runs, or
+        // an address they typed, answers 404 for a wrong address too.
+        let keyed_service = !hosted
+            && self.connection.provider != "custom"
+            && !is_local_provider(&self.connection.provider, &self.connection.base_url);
         Box::pin(async move {
             if body.to_string().len() > MAX_TEXT {
                 return Err(failure("Provider input exceeds context limit."));
@@ -246,7 +251,7 @@ impl ProviderAdapter for HttpProvider {
                     return Err(failure("Sign in to continue."));
                 }
                 // Only here, on the AI request itself, does a 404 mean the model.
-                if code == 404 && !hosted {
+                if code == 404 && keyed_service {
                     return Err(ModelFailure::NoModel.error());
                 }
                 // A 400 or 413 says why in its body; only a too-long prompt is read from it, and
@@ -1280,22 +1285,65 @@ mod tests {
         assert_eq!(error.to_string(), "Provider returned HTTP 400.");
     }
 
+    /// What a 404 from the AI request says, for `provider` at `host`. The host leads to a
+    /// server on this Mac that has nothing at any address.
+    async fn not_found(provider: &str, host: &str) -> String {
+        let server = wiremock::MockServer::start().await;
+        let address = *server.address();
+        let mut adapter = HttpProvider::new(Connection {
+            provider: provider.into(),
+            model: "missing".into(),
+            base_url: format!("http://{host}:{}/v1", address.port()),
+            api_key: "token".into(),
+            self_human_id: None,
+        })
+        .unwrap();
+        adapter.client = reqwest::Client::builder()
+            .no_proxy()
+            .resolve(host, address)
+            .build()
+            .unwrap();
+        adapter
+            .stream(Request {
+                session: desktop_runtime::SessionId("s1".into()),
+                messages: Vec::new(),
+                tools_allowed: false,
+                feature: "chat",
+                structured: None,
+                cancellation: CancellationToken::new(),
+            })
+            .await
+            .err()
+            .unwrap()
+            .to_string()
+    }
+
     #[tokio::test]
     async fn a_model_the_key_cannot_use_says_to_choose_another() {
         const SAID: &str =
             "This model isn't available with your key. Choose another one in Settings.";
+        const AS_TODAY: &str = "Provider returned HTTP 404.";
         // The summary screen shows the error as it is, chat shows the failure's sentence.
-        let missing = refusal_from("google_generative_ai", 404, "")
-            .await
-            .to_string();
+        let missing = not_found("google_generative_ai", "api.example.test").await;
         assert_eq!(missing, SAID);
         assert_eq!(
             ModelFailure::of(&missing).map(ModelFailure::sentence),
             Some(SAID)
         );
-        // The hosted service has no key of the person's to talk about.
-        let hosted = hosted_refusal(404, "").await.to_string();
-        assert_eq!(hosted, "Provider returned HTTP 404.");
+        // The hosted service has no key of the person's, and for a typed or local address a
+        // 404 may be the address.
+        for (provider, host) in [
+            ("takeaway", "api.example.test"),
+            ("custom", "api.example.test"),
+            ("ollama", "api.example.test"),
+            ("openai", "127.0.0.1"),
+        ] {
+            assert_eq!(
+                not_found(provider, host).await,
+                AS_TODAY,
+                "{provider} {host}"
+            );
+        }
     }
 
     #[tokio::test]
