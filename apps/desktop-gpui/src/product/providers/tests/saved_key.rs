@@ -117,3 +117,28 @@ fn clearing_a_typed_model_leaves_nothing_unsaved(cx: &mut TestAppContext) {
     assert!(!view.read_with(cx, |view, cx| view.has_unsaved(cx)));
     fixture.shutdown();
 }
+
+#[gpui::test]
+fn clearing_a_saved_custom_address_is_a_change(cx: &mut TestAppContext) {
+    let fixture = fixture(cx);
+    let view = fixture.view.clone();
+    let set_address = |view: &mut ProviderView, text: &str, cx: &mut Context<ProviderView>| {
+        view.base.update(cx, |input, cx| {
+            input.set_text(text.to_owned(), cx);
+            cx.emit(InputEvent::Changed);
+        });
+    };
+    view.update(cx, |view, cx| {
+        view.expanded = Some("deepgram");
+        view.restore_card(cx);
+        set_address(view, "https://api.example.test/v1", cx);
+    });
+    cx.run_until_parked();
+    view.update(cx, |view, cx| view.save_provider(cx));
+    fixture.settle(cx);
+    assert!(!view.read_with(cx, |view, cx| view.has_unsaved(cx)));
+    view.update(cx, |view, cx| set_address(view, "", cx));
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, cx| view.has_unsaved(cx)));
+    fixture.shutdown();
+}
