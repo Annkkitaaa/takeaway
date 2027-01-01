@@ -585,7 +585,7 @@ impl<V: gpui::Render + 'static> TestA11yWindow<V> {
 /// A key pressed and let go. `simulate_keystrokes` sends only the press, and GPUI clicks on the
 /// release.
 #[cfg(test)]
-pub(crate) fn press_and_release(cx: &mut gpui::VisualTestContext, key: &str) {
+pub(crate) fn press_and_release(cx: &mut gpui::VisualTestContext, key: &'static str) {
     cx.simulate_keystrokes(key);
     let keystroke = gpui::Keystroke::parse(key).unwrap();
     cx.simulate_event(gpui::KeyUpEvent { keystroke });
