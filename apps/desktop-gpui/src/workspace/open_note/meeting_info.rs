@@ -106,15 +106,7 @@ impl Clock {
                     };
                 let range = format!("{formatted_from}\u{2013}{formatted_to}");
                 let line = if key == "sleep_gaps" {
-                    crate::i18n::tf_for(
-                        locale,
-                        if cfg!(target_os = "windows") {
-                            "Recording paused {range} (computer was asleep)"
-                        } else {
-                            "Recording paused {range} (Mac was asleep)"
-                        },
-                        &[("range", &range)],
-                    )
+                    crate::meeting::automation::notify::paused_for_sleep(locale, &range)
                 } else {
                     crate::i18n::tf_for(locale, "Recording paused {range}", &[("range", &range)])
                 };
@@ -1802,12 +1794,7 @@ fn without_assignments(hints: &str, human: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const ASLEEP: &str = if cfg!(target_os = "windows") {
-        "(computer was asleep)"
-    } else {
-        "(Mac was asleep)"
-    };
+    use crate::meeting::automation::notify::paused_for_sleep;
 
     fn human(id: &str, name: &str, email: &str) -> Candidate {
         Candidate {
@@ -1874,8 +1861,8 @@ mod tests {
         assert_eq!(
             clock.recording_gaps(metadata, "en"),
             [
-                format!("Recording paused 11:58 AM\u{2013}12:03 PM {ASLEEP}"),
-                format!("Recording paused 6:42\u{2013}6:47 PM {ASLEEP}"),
+                paused_for_sleep("en", "11:58 AM\u{2013}12:03 PM"),
+                paused_for_sleep("en", "6:42\u{2013}6:47 PM"),
             ]
         );
         let clock = Clock {
@@ -1884,7 +1871,7 @@ mod tests {
         };
         assert_eq!(
             clock.recording_gaps(metadata, "en")[0],
-            format!("Recording paused 11:58\u{2013}12:03 {ASLEEP}")
+            paused_for_sleep("en", "11:58\u{2013}12:03")
         );
         // Overnight: 9:00 AM one day to 10:00 AM the next.
         assert_eq!(
@@ -1892,8 +1879,9 @@ mod tests {
                 r#"{"sleep_gaps":[{"from":"2026-12-16T14:00:00Z","to":"2026-12-17T15:00:00Z"}]}"#,
                 "en"
             ),
-            [format!(
-                "Recording paused Dec 16, 2026 09:00\u{2013}Dec 17, 2026 10:00 {ASLEEP}"
+            [paused_for_sleep(
+                "en",
+                "Dec 16, 2026 09:00\u{2013}Dec 17, 2026 10:00"
             )]
         );
         assert!(clock.recording_gaps("{}", "en").is_empty());
@@ -1914,7 +1902,7 @@ mod tests {
             clock.recording_gaps(metadata, "en"),
             [
                 "Recording paused 12:00\u{2013}12:03 PM".to_owned(),
-                format!("Recording paused 6:42\u{2013}6:47 PM {ASLEEP}"),
+                paused_for_sleep("en", "6:42\u{2013}6:47 PM"),
                 "Recording paused 6:50\u{2013}6:52 PM".to_owned(),
             ]
         );

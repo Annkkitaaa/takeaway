@@ -210,6 +210,19 @@ pub fn stopped_for_sleep(session: &SessionId) -> Notification {
     stopped_for_sleep_with(session, RESUME_LABEL)
 }
 
+/// The note's line for the time a sleep kept the recording paused.
+pub fn paused_for_sleep(locale: &str, range: &str) -> String {
+    crate::i18n::tf_for(
+        locale,
+        if cfg!(target_os = "windows") {
+            "Recording paused {range} (computer was asleep)"
+        } else {
+            "Recording paused {range} (Mac was asleep)"
+        },
+        &[("range", range)],
+    )
+}
+
 fn stopped_for_sleep_with(session: &SessionId, resume: Option<&'static str>) -> Notification {
     let locale = crate::i18n::active_locale();
     let key = match resume {
@@ -708,6 +721,18 @@ mod tests {
     fn notifications_format_placeholders_and_localize_actions() {
         let summary = summary_ready_for_locale(&SessionId("s1".into()), "Weekly Sync", "n1", "en");
         assert_eq!(summary.message, "\"Weekly Sync\" is ready to read.");
+    }
+
+    #[test]
+    fn sleep_gaps_name_the_machine_that_slept() {
+        assert_eq!(
+            paused_for_sleep("en", "6:42\u{2013}6:47 PM"),
+            if cfg!(target_os = "windows") {
+                "Recording paused 6:42\u{2013}6:47 PM (computer was asleep)"
+            } else {
+                "Recording paused 6:42\u{2013}6:47 PM (Mac was asleep)"
+            }
+        );
     }
 
     #[test]
