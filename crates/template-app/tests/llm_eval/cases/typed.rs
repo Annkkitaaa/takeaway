@@ -76,6 +76,7 @@ pub fn all(samples: usize) -> Result<Vec<EvalCase>, Failed> {
             pre_meeting_memo: String::new(),
             post_meeting_memo: memo.to_string(),
             recording_pauses: String::new(),
+            recorded_on: None,
         })))
         .map_err(render_failed)?;
         Ok(EvalCase {
