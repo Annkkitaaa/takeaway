@@ -57,3 +57,26 @@ fn rejected_model_choice_keeps_unsaved_provider_card_drafts(cx: &mut TestAppCont
     });
     fixture.shutdown();
 }
+
+/// A key typed and then cleared is no edit, so Settings lets the person leave the page.
+#[gpui::test]
+fn clearing_a_typed_key_leaves_nothing_unsaved(cx: &mut TestAppContext) {
+    let fixture = fixture(cx);
+    let view = fixture.view.clone();
+    let type_key = |text: &'static str, cx: &mut TestAppContext| {
+        view.update(cx, |view, cx| {
+            view.secret.update(cx, |input, cx| {
+                input.set_text(text.into(), cx);
+                cx.emit(InputEvent::Changed);
+            });
+        });
+        cx.run_until_parked();
+    };
+    view.update(cx, |view, _| view.expanded = Some("deepgram"));
+    view.update(cx, |view, cx| view.restore_card(cx));
+    type_key("half-typed", cx);
+    assert!(view.read_with(cx, |view, cx| view.has_unsaved(cx)));
+    type_key("", cx);
+    assert!(!view.read_with(cx, |view, cx| view.has_unsaved(cx)));
+    fixture.shutdown();
+}
