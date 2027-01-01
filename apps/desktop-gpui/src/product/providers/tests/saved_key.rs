@@ -1,4 +1,7 @@
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
 use super::*;
+use crate::product::providers::saved_key::KeyLookup;
 
 /// A note that gave up on a refused key tries the new one.
 #[gpui::test]
@@ -123,25 +126,18 @@ fn the_box_says_a_key_is_saved_without_showing_or_reading_it_aloud(cx: &mut Test
     const SAVED: &str = "Key saved. Enter a new one to replace it.";
     let fixture = fixture(cx);
     let view = fixture.view.clone();
-    // Looking for a saved key never lets macOS put up a dialog.
-    let dialogs: Arc<std::sync::Mutex<Vec<bool>>> = Default::default();
-    let seen = dialogs.clone();
+    // The box asks only whether a key is there. The key itself is never read for that.
+    let saved = Arc::new(AtomicBool::new(false));
+    let reads = Arc::new(AtomicUsize::new(0));
+    let (there, read_count) = (saved.clone(), reads.clone());
     view.update(cx, |view, cx| {
+        cx.set_global(KeyLookup(Arc::new(move |_, provider| {
+            provider == "deepgram" && there.load(Ordering::SeqCst)
+        })));
         let read = view.services.secret.clone();
         view.services.secret = Arc::new(move |kind, provider| {
-            let look = read(kind, provider);
-            let seen = seen.clone();
-            Box::pin(async move {
-                #[cfg(target_os = "macos")]
-                let allowed =
-                    security_framework::os::macos::keychain::SecKeychain::user_interaction_allowed(
-                    )
-                    .unwrap();
-                #[cfg(not(target_os = "macos"))]
-                let allowed = false;
-                seen.lock().unwrap().push(allowed);
-                look.await
-            })
+            read_count.fetch_add(1, Ordering::SeqCst);
+            read(kind, provider)
         });
         view.expanded = Some("deepgram");
         view.restore_card(cx);
@@ -154,8 +150,9 @@ fn the_box_says_a_key_is_saved_without_showing_or_reading_it_aloud(cx: &mut Test
         })
     };
     fixture.settle(cx);
-    assert_eq!(*dialogs.lock().unwrap(), [false]);
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
     assert_eq!(hint(cx), "Enter your API key");
+    saved.store(true, Ordering::SeqCst);
     view.update(cx, |view, cx| {
         view.secret
             .update(cx, |input, cx| input.set_text("made-up-key".into(), cx));
@@ -174,5 +171,30 @@ fn the_box_says_a_key_is_saved_without_showing_or_reading_it_aloud(cx: &mut Test
     view.update(cx, |view, cx| view.toggle_card("openai", cx));
     cx.run_until_parked();
     assert_eq!(hint(cx), "Enter your API key");
+    fixture.shutdown();
+}
+
+#[gpui::test]
+fn clearing_a_saved_custom_address_is_a_change(cx: &mut TestAppContext) {
+    let fixture = fixture(cx);
+    let view = fixture.view.clone();
+    let set_address = |view: &mut ProviderView, text: &str, cx: &mut Context<ProviderView>| {
+        view.base.update(cx, |input, cx| {
+            input.set_text(text.to_owned(), cx);
+            cx.emit(InputEvent::Changed);
+        });
+    };
+    view.update(cx, |view, cx| {
+        view.expanded = Some("deepgram");
+        view.restore_card(cx);
+        set_address(view, "https://api.example.test/v1", cx);
+    });
+    cx.run_until_parked();
+    view.update(cx, |view, cx| view.save_provider(cx));
+    fixture.settle(cx);
+    assert!(!view.read_with(cx, |view, cx| view.has_unsaved(cx)));
+    view.update(cx, |view, cx| set_address(view, "", cx));
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, cx| view.has_unsaved(cx)));
     fixture.shutdown();
 }
