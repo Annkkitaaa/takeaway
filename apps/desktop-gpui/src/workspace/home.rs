@@ -27,6 +27,23 @@ pub struct Day<'a> {
     pub events: Vec<&'a TimelineEvent>,
 }
 
+/// The scroll of Home's "Coming up" card, moved to the row the Tab key is on.
+fn follow_stop(on_row: Option<usize>, window: &mut Window, cx: &mut App) -> gpui::ScrollHandle {
+    let state = window.use_keyed_state("home-coming-up-follow", cx, |_, _| {
+        (gpui::ScrollHandle::default(), None)
+    });
+    state.update(cx, |(scroll, last), _| {
+        // Only when the stop moves, so the wheel still scrolls the card.
+        if on_row != *last {
+            *last = on_row;
+            if let Some(row) = on_row {
+                scroll.scroll_to_item(row);
+            }
+        }
+        scroll.clone()
+    })
+}
+
 /// Timed events that haven't ended, grouped by local day, for the first few days that have any.
 pub fn coming_up(
     events: &[TimelineEvent],
@@ -534,13 +551,7 @@ impl WorkspaceView {
                 );
             }
         }
-        // Only when the stop moves, so the wheel still scrolls the card.
-        if on_row != self.coming_up_focus {
-            self.coming_up_focus = on_row;
-            if let Some(row) = on_row {
-                self.coming_up_scroll.scroll_to_item(row);
-            }
-        }
+        let scroll = follow_stop(on_row, window, cx);
         Some(
             div()
                 .w_full()
@@ -578,7 +589,7 @@ impl WorkspaceView {
                                 // stay in view: three rows, hairlines included.
                                 .max_h(px(3. * ROW_HEIGHT))
                                 .overflow_y_scroll()
-                                .track_scroll(&self.coming_up_scroll)
+                                .track_scroll(&scroll)
                                 .debug_selector(|| "home-coming-up".into())
                                 .flex()
                                 .flex_col()

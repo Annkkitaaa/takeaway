@@ -673,6 +673,58 @@ impl ActionItemsView {
             })
     }
 
+    /// Return and Space on an assignee pill, with the Tab key's fill.
+    fn assignee_press(
+        pill: gpui::Stateful<gpui::Div>,
+        focus: &FocusHandle,
+        id: String,
+        value: String,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let fill_id = SharedString::from(format!("action-item-assignee-{id}-{value}"));
+        pill.a11y_keyboard_activate(focus, cx, move |this, _, cx| {
+            if !this.saving {
+                this.assign(id.clone(), value.clone(), cx);
+            }
+        })
+        .keyboard_filled(fill_id, focus, false, window)
+    }
+
+    fn retry_button(
+        &self,
+        retry: crate::i18n::LocalizedText,
+        colors: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id("action-items-retry")
+            .a11y_button(retry.text)
+            .a11y_language(retry.locale)
+            .h(px(34.))
+            .px_4()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(radius::CONTROL)
+            .border_1()
+            .border_color(colors.primary.opacity(0.))
+            .bg(colors.primary)
+            .text_xs()
+            .line_height(px(16.))
+            .font_weight(crate::ui::theme::MEDIUM)
+            .text_color(colors.primary_foreground)
+            .cursor_pointer()
+            .hover(|style| style.bg(colors.primary_hover))
+            .a11y_keyboard_activate(&self.retry_focus, cx, |this, window, cx| {
+                this.load(cx);
+                this.focus.focus(window, cx);
+            })
+            .keyboard_filled("action-items-retry", &self.retry_focus, true, window)
+            .child(retry.text)
+    }
+
     fn action_button(
         id: SharedString,
         label: impl Into<SharedString>,
@@ -1186,13 +1238,7 @@ impl ActionItemsView {
                 .cursor_pointer()
                 .hover(|style| style.bg(colors.accent))
                 .when_some(focus, |pill, focus| {
-                    let fill_id = SharedString::from(format!("action-item-assignee-{id}-{value}"));
-                    pill.a11y_keyboard_activate(&focus, cx, move |this, _, cx| {
-                        if !this.saving {
-                            this.assign(id.clone(), value.clone(), cx);
-                        }
-                    })
-                    .keyboard_filled(fill_id, &focus, false, window)
+                    Self::assignee_press(pill, &focus, id, value, window, cx)
                 })
                 .child(SharedString::from(option.name))
         };
@@ -1464,42 +1510,7 @@ impl Render for ActionItemsView {
                                         .child(body.text),
                                 ),
                         )
-                        .child(
-                            div()
-                                .id("action-items-retry")
-                                .a11y_button(retry.text)
-                                .a11y_language(retry.locale)
-                                .h(px(34.))
-                                .px_4()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(radius::CONTROL)
-                                .border_1()
-                                .border_color(colors.primary.opacity(0.))
-                                .bg(colors.primary)
-                                .text_xs()
-                                .line_height(px(16.))
-                                .font_weight(crate::ui::theme::MEDIUM)
-                                .text_color(colors.primary_foreground)
-                                .cursor_pointer()
-                                .hover(|style| style.bg(colors.primary_hover))
-                                .a11y_keyboard_activate(
-                                    &self.retry_focus,
-                                    cx,
-                                    |this, window, cx| {
-                                        this.load(cx);
-                                        this.focus.focus(window, cx);
-                                    },
-                                )
-                                .keyboard_filled(
-                                    "action-items-retry",
-                                    &self.retry_focus,
-                                    true,
-                                    window,
-                                )
-                                .child(retry.text),
-                        ),
+                        .child(self.retry_button(retry, &colors, window, cx)),
                 )
                 .into_any_element()
         } else if visible.is_empty() {

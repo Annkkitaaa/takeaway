@@ -62,9 +62,6 @@ pub struct WorkspaceView {
     pub(super) library: Entity<LibraryView>,
     /// The getting started card on Home, while there is one.
     pub(super) getting_started: Option<crate::product::local::getting_started::Card>,
-    /// Home's "Coming up" card scrolls to the meeting the Tab key is on.
-    pub(super) coming_up_scroll: gpui::ScrollHandle,
-    pub(super) coming_up_focus: Option<usize>,
     pub(super) getting_started_load: Option<gpui::Task<()>>,
     pub(super) action_items: Entity<super::action_items::ActionItemsView>,
     pub(super) note: Entity<NoteView>,
@@ -366,8 +363,6 @@ impl WorkspaceView {
             focus,
             library,
             getting_started: None,
-            coming_up_scroll: Default::default(),
-            coming_up_focus: None,
             getting_started_load: None,
             action_items,
             note,
