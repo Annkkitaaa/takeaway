@@ -245,49 +245,7 @@ impl ProviderAdapter for HttpProvider {
                         .map_err(|_| failure("Provider connection failed."))?,
             };
             if !response.status().is_success() {
-                let code = response.status().as_u16();
-                // Takeaway's own 401 or 403 is a sign-out, never an API key problem: the person has none.
-                if hosted && matches!(code, 401 | 403) {
-                    return Err(failure("Sign in to continue."));
-                }
-                // Only here, on the AI request itself, does a 404 mean the model.
-                if code == 404 && keyed_service {
-                    return Err(ModelFailure::NoModel.error());
-                }
-                // A 400 or 413 says why in its body; only a too-long prompt is read from it, and
-                // the body itself never reaches the screen. Other statuses keep their words
-                // (Provider returned HTTP 401, 429 and so on), which chat recognises exactly.
-                if matches!(code, 400 | 413) {
-                    let body = tokio::time::timeout(timeout, refusal(response))
-                        .await
-                        .unwrap_or_default()
-                        .to_lowercase();
-                    if [
-                        "prompt is too long",
-                        "context length",
-                        "context window",
-                        "maximum context",
-                        "too many tokens",
-                    ]
-                    .iter()
-                    .any(|said| body.contains(said))
-                    {
-                        return Err(ModelFailure::TooLong.error());
-                    }
-                    return Err(failure(format!("Provider returned HTTP {code}.")));
-                }
-                // A hosted 402 or 503 body says why: a plan limit or a pause, which views reword.
-                // Other bodies are the model provider's own and stay out of what people see.
-                let reason = if hosted && matches!(code, 402 | 503) {
-                    tokio::time::timeout(timeout, refusal(response))
-                        .await
-                        .unwrap_or_default()
-                } else {
-                    String::new()
-                };
-                return Err(failure(
-                    format!("Provider returned HTTP {code}. {reason}").trim_end(),
-                ));
+                return Err(refused(response, hosted, keyed_service, timeout).await);
             }
             let state = StreamState {
                 source: response
@@ -337,6 +295,56 @@ impl ProviderAdapter for HttpProvider {
             .boxed())
         })
     }
+}
+
+/// What a request that was turned down says.
+async fn refused(
+    response: reqwest::Response,
+    hosted: bool,
+    keyed_service: bool,
+    timeout: Duration,
+) -> ServiceError {
+    let code = response.status().as_u16();
+    // Takeaway's own 401 or 403 is a sign-out, never an API key problem: the person has none.
+    if hosted && matches!(code, 401 | 403) {
+        return failure("Sign in to continue.");
+    }
+    // Only here, on the AI request itself, does a 404 mean the model.
+    if code == 404 && keyed_service {
+        return ModelFailure::NoModel.error();
+    }
+    // A 400 or 413 says why in its body; only a too-long prompt is read from it, and
+    // the body itself never reaches the screen. Other statuses keep their words
+    // (Provider returned HTTP 401, 429 and so on), which chat recognises exactly.
+    if matches!(code, 400 | 413) {
+        let body = tokio::time::timeout(timeout, refusal(response))
+            .await
+            .unwrap_or_default()
+            .to_lowercase();
+        if [
+            "prompt is too long",
+            "context length",
+            "context window",
+            "maximum context",
+            "too many tokens",
+        ]
+        .iter()
+        .any(|said| body.contains(said))
+        {
+            return ModelFailure::TooLong.error();
+        }
+        return failure(format!("Provider returned HTTP {code}."));
+    }
+    // A hosted 402 or 503 body says why: a plan limit or a pause, which views reword.
+    // Other bodies are the model provider's own and stay out of what people see.
+    let reason = if hosted && matches!(code, 402 | 503) {
+        tokio::time::timeout(timeout, refusal(response))
+            .await
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    failure(format!("Provider returned HTTP {code}. {reason}").trim_end())
 }
 
 /// The start of a refusal's body: enough for its reason, never a whole page.
