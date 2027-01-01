@@ -378,6 +378,7 @@ mod tests {
             local: Arc::new(|_| Box::pin(async { Ok(String::new()) })),
             on_device: Arc::new(|| Box::pin(async { Default::default() })),
             secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
+            secret_quiet: Arc::new(|_, _| Box::pin(async { Ok(None) })),
             secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
         };
         let audio = dir.path().join("dictation.wav");
@@ -448,6 +449,7 @@ mod tests {
                 }),
                 on_device: Arc::new(|| Box::pin(async { Default::default() })),
                 secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
+                secret_quiet: Arc::new(|_, _| Box::pin(async { Ok(None) })),
                 secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
             };
             // An own key that is missing, a model that is not there, a language it lacks.

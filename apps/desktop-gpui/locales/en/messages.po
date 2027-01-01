@@ -782,6 +782,9 @@ msgstr "Enter a valid folder name."
 msgid "Enter template title"
 msgstr "Enter template title"
 
+msgid "Key saved. Enter a new one to replace it."
+msgstr "Key saved. Enter a new one to replace it."
+
 msgid "Enter your API key"
 msgstr "Enter your API key"
 

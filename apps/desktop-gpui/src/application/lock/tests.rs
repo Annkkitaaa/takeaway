@@ -951,6 +951,7 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
         },
         on_device: Arc::new(|| Box::pin(async { Default::default() })),
         secret: Arc::new(|_, _| Box::pin(async { Ok(Some("fixture-key".into())) })),
+        secret_quiet: Arc::new(|_, _| Box::pin(async { Ok(None) })),
         secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
     };
 
@@ -1289,6 +1290,7 @@ fn permanent_unlock_keeps_discard_toast_across_app_relock() {
         local: Arc::new(|_| Box::pin(async { Ok("http://127.0.0.1:1".into()) })),
         on_device: Arc::new(|| Box::pin(async { Default::default() })),
         secret: Arc::new(|_, _| Box::pin(async { Ok(Some("fixture-key".into())) })),
+        secret_quiet: Arc::new(|_, _| Box::pin(async { Ok(None) })),
         secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
     };
     let start_resolver: StartResolver = {

@@ -78,6 +78,8 @@ pub struct ProviderServices {
     pub on_device: OnDeviceResolver,
     pub secret: SecretResolver,
     pub secret_write: SecretWriter,
+    /// Like `secret`, for looks the app takes on its own: never a macOS prompt.
+    pub secret_quiet: SecretResolver,
 }
 
 pub struct Connection {
@@ -550,6 +552,29 @@ where
         let store = store.clone();
         Box::pin(async move {
             tokio::task::spawn_blocking(move || {
+                store
+                    .read(PROVIDER_KEYS, &format!("{}:{provider}", kind.key()))
+                    .map_err(failure)
+            })
+            .await
+            .map_err(failure)?
+        })
+    })
+}
+
+/// [`keyring_secrets`] for looks the app takes on its own: macOS puts up no dialog, and a
+/// keychain that would need one fails instead.
+pub fn quiet_keyring_secrets(identifier: String) -> SecretResolver {
+    let store = Arc::new(takeaway_desktop_identity::SecureStore::keyring(&identifier));
+    Arc::new(move |kind, provider| {
+        let store = store.clone();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || {
+                #[cfg(target_os = "macos")]
+                let _quiet =
+                    security_framework::os::macos::keychain::SecKeychain::disable_user_interaction(
+                    )
+                    .map_err(failure)?;
                 store
                     .read(PROVIDER_KEYS, &format!("{}:{provider}", kind.key()))
                     .map_err(failure)

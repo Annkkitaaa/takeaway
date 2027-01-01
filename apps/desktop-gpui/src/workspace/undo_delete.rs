@@ -2100,6 +2100,7 @@ mod tests {
             local: Arc::new(|_| Box::pin(async { Ok("http://127.0.0.1:1".into()) })),
             on_device: Arc::new(|| Box::pin(async { Default::default() })),
             secret: Arc::new(|_, _| Box::pin(async { Ok(Some("fixture-key".into())) })),
+            secret_quiet: Arc::new(|_, _| Box::pin(async { Ok(None) })),
             secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
         };
         let start_resolver: StartResolver = {

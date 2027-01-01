@@ -1733,6 +1733,7 @@ mod tests {
                 local: Arc::new(move |_| Box::pin(async move { Err(offline()) })),
                 on_device: Arc::new(|| Box::pin(async { Default::default() })),
                 secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
+                secret_quiet: Arc::new(|_, _| Box::pin(async { Ok(None) })),
                 secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
             },
         };
@@ -2309,6 +2310,7 @@ mod tests {
             local: Arc::new(move |_| Box::pin(async move { Err(offline()) })),
             on_device: Arc::new(|| Box::pin(async { Default::default() })),
             secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
+            secret_quiet: Arc::new(|_, _| Box::pin(async { Ok(None) })),
             secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
         }
     }
