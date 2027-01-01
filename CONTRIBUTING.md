@@ -25,6 +25,8 @@ Issues, bug reports, documentation fixes and pull requests are welcome.
 
 ## Set up
 
+On Windows, follow [Run it on Windows](#run-it-on-windows) instead.
+
 You need these.
 
 - A Mac with Xcode 26 or later and its Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`). The Command Line Tools alone cannot build the on-device transcription code.
@@ -48,6 +50,46 @@ cargo run --locked
 The app needs no account and no secrets. If the checkout path has a space in it, set `CARGO_TARGET_DIR` to a folder without one.
 
 To work on the API, read [apps/takeaway-api/README.md](apps/takeaway-api/README.md).
+
+## Run it on Windows
+
+These steps were tested on Windows 11 x64. You need these.
+
+- The Visual Studio 2022 Build Tools, version 17.13 or later, with "Desktop development with C++".
+- [LLVM](https://llvm.org) and [CMake](https://cmake.org), for the parts written in C and C++.
+- Rust through [rustup](https://rustup.rs).
+- Node.js 22 or later and pnpm 11.1.1, for the API and the formatter.
+
+Before you clone, let Git use long paths. Keep the checkout path short and without spaces.
+
+```powershell
+git config --global core.longpaths true
+```
+
+In the checkout, install the formatter and the API's packages.
+
+```powershell
+pnpm install --frozen-lockfile
+```
+
+Set these two in each new PowerShell window. The first says where LLVM is, and the second gives the compiler the stack the app needs.
+
+```powershell
+$env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+$env:RUST_MIN_STACK = '33554432'
+```
+
+```powershell
+cd apps\desktop-gpui
+```
+
+```powershell
+cargo run --locked -- --profile C:\takeaway-test
+```
+
+The profile folder keeps this copy apart from your own notes. The first build is long.
+
+Six of the app's tests already fail on Windows. [#191](https://github.com/The-Convenience-Store/takeaway/issues/191) lists them.
 
 ## Check your change
 
