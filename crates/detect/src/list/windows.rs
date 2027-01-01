@@ -82,8 +82,7 @@ pub fn list_mic_using_apps() -> Result<Vec<InstalledApp>, crate::Error> {
         }
     }
 
-    process_ids.sort_unstable();
-    process_ids.dedup();
+    let process_ids = other_processes(process_ids, std::process::id());
 
     let mut system = sysinfo::System::new();
     let sysinfo_process_ids = process_ids
@@ -104,6 +103,15 @@ pub fn list_mic_using_apps() -> Result<Vec<InstalledApp>, crate::Error> {
         .collect::<Vec<_>>();
     apps.sort_by(|left, right| left.name.cmp(&right.name));
     Ok(apps)
+}
+
+/// Takeaway's own microphone use is never a meeting, whatever its exe is called. A build from source
+/// runs as `desktop-gpui.exe`, which the names in `is_self_app` miss.
+fn other_processes(mut process_ids: Vec<u32>, own_id: u32) -> Vec<u32> {
+    process_ids.retain(|process_id| *process_id != own_id);
+    process_ids.sort_unstable();
+    process_ids.dedup();
+    process_ids
 }
 
 fn app_for_process(system: &sysinfo::System, process_id: u32) -> Option<InstalledApp> {
@@ -147,5 +155,16 @@ fn collect_uninstall_entries(
             id: format!("windows:{hive_name}:{key_name}"),
             name: name.to_string(),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn takeaway_is_left_out_of_the_apps_using_the_microphone() {
+        assert_eq!(other_processes(vec![30, 7, 20, 7, 30], 7), [20, 30]);
+        assert!(other_processes(vec![7], 7).is_empty());
     }
 }
