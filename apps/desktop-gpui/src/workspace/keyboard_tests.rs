@@ -63,7 +63,7 @@ fn home<'a>(
         sql(
             &runtime,
             format!(
-                "INSERT INTO events (id, tracking_id_event, calendar_id, title, started_at, ended_at) VALUES ('{id}', '{id}', 'c', 'Meeting {id}', '{}', '{}')",
+                "INSERT INTO events (id, tracking_id_event, calendar_id, title, started_at, ended_at, meeting_link) VALUES ('{id}', '{id}', 'c', 'Meeting {id}', '{}', '{}', 'https://meet.example/x')",
                 at(*minutes),
                 at(*minutes + 30)
             ),
