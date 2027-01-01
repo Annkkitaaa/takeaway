@@ -285,8 +285,8 @@ pub(crate) mod tests {
             let on_ink = over(crate::ui::a11y::keyboard_fill(&t, true), t.primary);
             let text = [
                 ("foreground/fill", t.foreground, over(fill, t.background)),
-                // Not held here: small grey words on the fill over the page colour are 4.22 to 1
-                // in light. The fill's strength is the owner's pick.
+                // No grey on the page here: it is 4.22 to 1 in light, so grey words on the page
+                // take the text colour while the fill is on.
                 (
                     "muted-foreground/fill on a card",
                     t.muted_foreground,

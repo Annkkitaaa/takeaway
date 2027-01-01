@@ -849,6 +849,14 @@ impl ActionItemsView {
             let label = crate::i18n::t_resolved(filter.label(), cx);
             let selected = self.filter == filter;
             let count = count_for(filter);
+            // Small grey words on the page colour are too faint on the Tab key's fill.
+            let words = if selected
+                || crate::ui::a11y::keyboard_fill_shows(&self.filter_focus[index], window)
+            {
+                colors.foreground
+            } else {
+                colors.muted_foreground
+            };
             let element_id = SharedString::from(format!(
                 "action-items-filter-{}",
                 filter.label().to_lowercase()
@@ -874,7 +882,7 @@ impl ActionItemsView {
                 })
                 .when(!selected, |button| {
                     button
-                        .text_color(colors.muted_foreground)
+                        .text_color(words)
                         .hover(|style| style.bg(colors.accent))
                 })
                 .a11y_keyboard_activate(&self.filter_focus[index], cx, move |this, _, cx| {
@@ -890,11 +898,7 @@ impl ActionItemsView {
                         .line_height(px(16.))
                         .font_weight(crate::ui::theme::MEDIUM)
                         .font_features(crate::ui::theme::tabular_figures())
-                        .text_color(if selected {
-                            colors.foreground
-                        } else {
-                            colors.muted_foreground
-                        })
+                        .text_color(words)
                         .child(SharedString::from(count.to_string())),
                 )
         };
@@ -952,6 +956,17 @@ impl ActionItemsView {
         let selected = self.selected.as_deref() == Some(item.id.as_str());
         let done = item.done();
         let focus = self.row_focus.get(&item.id).cloned();
+        // Small grey words on the page colour are too faint on the Tab key's fill. A selected
+        // row lies on the card colour, where they still read.
+        let grey = if !selected
+            && focus
+                .as_ref()
+                .is_some_and(|focus| crate::ui::a11y::keyboard_fill_shows(&focus.open, window))
+        {
+            colors.foreground
+        } else {
+            colors.muted_foreground
+        };
         let label = crate::i18n::t_resolved(
             if done {
                 "Mark as not done"
@@ -1087,11 +1102,7 @@ impl ActionItemsView {
                                     .text_sm()
                                     .line_height(px(20.))
                                     .font_weight(crate::ui::theme::MEDIUM)
-                                    .text_color(if done {
-                                        colors.muted_foreground
-                                    } else {
-                                        colors.foreground
-                                    })
+                                    .text_color(if done { grey } else { colors.foreground })
                                     .when(done, |text| text.line_through())
                                     .child(if item.text.trim().is_empty() {
                                         SharedString::from(crate::i18n::t(
@@ -1125,7 +1136,7 @@ impl ActionItemsView {
                         div()
                             .text_xs()
                             .line_height(px(16.))
-                            .text_color(colors.muted_foreground)
+                            .text_color(grey)
                             .child(SharedString::from(meta)),
                     ),
             )

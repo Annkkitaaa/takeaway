@@ -26,6 +26,11 @@ pub fn keyboard_fill(colors: &Theme, on_ink: bool) -> Hsla {
         .opacity(if on_ink { 3. * wash } else { wash })
 }
 
+/// Whether the fill is on a control: it has focus and the keyboard put it there.
+pub fn keyboard_fill_shows(focus: &FocusHandle, window: &Window) -> bool {
+    focus.is_focused(window) && window.last_input_was_keyboard()
+}
+
 /// The Tab stop kept for `id` between frames.
 pub fn tab_stop(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> FocusHandle {
     window
@@ -241,7 +246,7 @@ pub trait Accessible: StatefulInteractiveElement {
     where
         Self: Styled + ParentElement,
     {
-        if !(focus.is_focused(window) && window.last_input_was_keyboard()) {
+        if !keyboard_fill_shows(focus, window) {
             return self;
         }
         let id = id.into();
