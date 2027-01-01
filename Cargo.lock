@@ -2569,6 +2569,8 @@ dependencies = [
  "cidre",
  "libpulse-binding",
  "tracing",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]
