@@ -1277,6 +1277,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_model_the_key_cannot_use_says_to_choose_another() {
+        const SAID: &str =
+            "This model isn't available with your key. Choose another one in Settings.";
+        // The summary screen shows the error as it is, chat shows the failure's sentence.
+        let missing = refusal_from("google_generative_ai", 404, "")
+            .await
+            .to_string();
+        assert_eq!(missing, SAID);
+        assert_eq!(
+            ModelFailure::of(&missing).map(ModelFailure::sentence),
+            Some(SAID)
+        );
+        // The hosted service has no key of the person's to talk about.
+        let hosted = hosted_refusal(404, "").await.to_string();
+        assert_eq!(hosted, "Provider returned HTTP 404.");
+    }
+
+    #[tokio::test]
     async fn a_model_failure_is_typed_by_its_status_not_its_words() {
         // Own key refused: the key message, whatever the body says.
         let refused = refusal_from("anthropic", 401, "nope").await;
