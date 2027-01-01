@@ -125,7 +125,7 @@
   },
   "notification_completion_sound_name": {
     "type": "string",
-    "default": "ready"
+    "default": "marimba"
   },
   "respect_dnd": {
     "type": "boolean",

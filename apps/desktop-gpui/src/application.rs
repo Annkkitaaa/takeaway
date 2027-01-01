@@ -12,6 +12,7 @@ mod release_notes;
 pub(crate) mod retry;
 mod startup;
 pub mod toasts;
+mod tunes;
 
 use std::{
     path::PathBuf,
@@ -111,6 +112,7 @@ pub struct ApplicationView {
     toasts: Entity<toasts::Toasts>,
     meeting_open: bool,
     capture_session: Option<SessionId>,
+    tunes: tunes::Tunes,
     closing: bool,
     /// Quit asked whether to stop the recording and waits for the answer.
     quit_confirming: bool,
@@ -183,9 +185,7 @@ impl ApplicationView {
         let mut subscriptions = vec![
             cx.observe(&live, |this, _, cx| this.live_changed(cx)),
             cx.subscribe(&summary_jobs, |this, _, event, cx| {
-                if let crate::workspace::SummaryEvent::Completed { session, title, .. } = event {
-                    this.summary_completed(session.clone(), title, cx);
-                }
+                this.summary_event(event, cx)
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 let active = window.is_window_active();
@@ -660,6 +660,7 @@ impl ApplicationView {
             lifecycle: lifecycle::Lifecycle::new(tray_settings),
             toasts,
             capture_session: None,
+            tunes: Default::default(),
             meeting_open: false,
             closing: false,
             quit_confirming: false,
@@ -747,15 +748,6 @@ impl ApplicationView {
         }
     }
 
-    fn summary_completed(&mut self, session: SessionId, title: &str, cx: &mut Context<Self>) {
-        crate::meeting::automation::summary_ready(&session, title, cx);
-        crate::product::local::webhooks::dispatch(
-            &self.runtime,
-            crate::product::local::webhooks::Trigger::NoteEnhanced,
-            session,
-        );
-    }
-
     pub fn native_tick(&mut self, cx: &mut Context<Self>) {
         self.sync_recording_title(cx);
         self.poll_downloads(cx);
@@ -764,6 +756,7 @@ impl ApplicationView {
         };
         self.meeting_host.tick(services, cx);
         let update = services.capture.take_update();
+        self.follow_tunes(update.phase, cx);
         match update.phase {
             Phase::Loading | Phase::Listening | Phase::Finalizing => {
                 if self.capture_session.is_none() && update.session.is_some() {
@@ -780,7 +773,7 @@ impl ApplicationView {
                     retry::kick("recording_ended", cx);
                     crate::telemetry::track("recording_completed", &[]);
                     lock::capture_ended(&session, cx);
-                    crate::meeting::automation::capture_completed(cx);
+                    self.awaiting_notes(session.clone());
                     if !self.closing && !self.shutdown_begun() {
                         let runtime = self.runtime.clone();
                         crate::workspace::SummaryJobs::global(cx).update(cx, |jobs, cx| {
@@ -799,6 +792,7 @@ impl ApplicationView {
                 if let Some(session) = self.capture_session.take() {
                     retry::kick("recording_failed", cx);
                     crate::telemetry::track("recording_failed", &[]);
+                    self.recording_failed(cx);
                     lock::capture_ended(&session, cx);
                     self.follow_account_gate(cx);
                 }

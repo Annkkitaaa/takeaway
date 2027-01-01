@@ -461,9 +461,6 @@ msgstr "Complete onboarding"
 msgid "Complete onboarding. You're ready for your next conversation."
 msgstr "Complete onboarding. You're ready for your next conversation."
 
-msgid "Completion sound"
-msgstr "Completion sound"
-
 msgid "Configure providers"
 msgstr "Configure providers"
 
@@ -1806,8 +1803,8 @@ msgstr "Something went wrong"
 msgid "Sort notes"
 msgstr "Sort notes"
 
-msgid "Sound"
-msgstr "Sound"
+msgid "Sounds"
+msgstr "Sounds"
 
 msgid "Sparkle"
 msgstr "Sparkle"
@@ -3229,3 +3226,15 @@ msgstr "Reminders has no default list. Add a list in Reminders and try again."
 
 msgid "Could not send to Reminders. Try again."
 msgstr "Could not send to Reminders. Try again."
+
+msgid "Marimba"
+msgstr "Marimba"
+
+msgid "When notes are ready"
+msgstr "When notes are ready"
+
+msgid "That sound means you're recording"
+msgstr "That sound means you're recording"
+
+msgid "You can turn sounds off in Settings."
+msgstr "You can turn sounds off in Settings."

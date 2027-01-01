@@ -99,7 +99,7 @@ const PAGES: &[Page] = &[
             "Notes ready",
             "Event notifications",
             "Recording status prompts",
-            "Completion sound",
+            "Sounds",
             "Bounce app icon",
             "Microphone detection",
             "Detection delay",

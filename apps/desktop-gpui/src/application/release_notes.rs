@@ -15,18 +15,21 @@ pub fn updated(last_seen: Option<&str>, current: &str) -> bool {
     last_seen.is_some_and(|last| !last.is_empty() && last != current)
 }
 
-/// Records `current` as seen and returns the previously seen version.
-async fn record(runtime: &RuntimeHandle, current: &str) -> Result<Option<String>> {
-    let previous =
-        crate::product::local::data::setting_value(runtime, LAST_SEEN_KEY.into()).await?;
-    let stored = json!(current).to_string();
+/// Stores `value` under `key` and returns what was there before.
+pub(super) async fn record(
+    runtime: &RuntimeHandle,
+    key: &'static str,
+    value: Value,
+) -> Result<Option<Value>> {
+    let previous = crate::product::local::data::setting_value(runtime, key.into()).await?;
+    let stored = value.to_string();
     runtime
         .submit(move |services| async move {
             services
                 .executor
                 .execute(
                     "INSERT INTO app_settings (id, value_json, updated_at) VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at".into(),
-                    vec![json!(LAST_SEEN_KEY), json!(stored)],
+                    vec![json!(key), json!(stored)],
                 )
                 .await
                 .map(|_| ())
@@ -34,14 +37,21 @@ async fn record(runtime: &RuntimeHandle, current: &str) -> Result<Option<String>
         })?
         .receive()
         .await?;
-    Ok(previous.as_ref().and_then(Value::as_str).map(str::to_owned))
+    Ok(previous)
 }
 
 pub(super) fn open_changelog_route(this: &mut ApplicationView, cx: &mut Context<ApplicationView>) {
+    open_route(this, Route::Changelog, cx);
+}
+
+pub(super) fn open_route(
+    this: &mut ApplicationView,
+    route: Route,
+    cx: &mut Context<ApplicationView>,
+) {
     let pending = this.pending_product.take();
-    this.workspace.update(cx, |workspace, cx| {
-        workspace.open_route(Route::Changelog, true, cx)
-    });
+    this.workspace
+        .update(cx, |workspace, cx| workspace.open_route(route, true, cx));
     if let Some(mut pending) = pending {
         pending.workspace_route = this.workspace.read(cx).current_route();
         this.pending_product = Some(pending);
@@ -55,7 +65,7 @@ pub(super) fn open_after_update(runtime: RuntimeHandle, cx: &mut Context<Applica
         return;
     }
     cx.spawn(async move |this, cx| {
-        let previous = match record(&runtime, current).await {
+        let previous = match record(&runtime, LAST_SEEN_KEY, json!(current)).await {
             Ok(previous) => previous,
             Err(error) => {
                 tracing::warn!(%error, "last seen version was not recorded");
@@ -63,7 +73,7 @@ pub(super) fn open_after_update(runtime: RuntimeHandle, cx: &mut Context<Applica
             }
         };
         // One quiet note, not a tab that opens by itself; Help › What's new keeps them.
-        if updated(previous.as_deref(), current) {
+        if updated(previous.as_ref().and_then(Value::as_str), current) {
             let _ = this.update(cx, |_, cx| {
                 let title = crate::i18n::tf("Takeaway is updated to {0}", &[("0", current)], cx);
                 let action = crate::i18n::t_resolved("What's new", cx);
@@ -96,16 +106,14 @@ mod tests {
         })
         .unwrap();
         ready.receive().await.unwrap();
-        assert_eq!(record(&runtime, "0.1.0").await.unwrap(), None);
+        let seen = |version: &str| record(&runtime, LAST_SEEN_KEY, json!(version));
+        assert_eq!(seen("0.1.0").await.unwrap(), None);
 
-        let previous = record(&runtime, "0.1.1").await.unwrap();
+        let previous = seen("0.1.1").await.unwrap();
 
-        assert_eq!(previous.as_deref(), Some("0.1.0"));
-        assert!(updated(previous.as_deref(), "0.1.1"));
-        assert_eq!(
-            record(&runtime, "0.1.1").await.unwrap().as_deref(),
-            Some("0.1.1")
-        );
+        assert_eq!(previous, Some(json!("0.1.0")));
+        assert!(updated(previous.as_ref().and_then(Value::as_str), "0.1.1"));
+        assert_eq!(seen("0.1.1").await.unwrap(), Some(json!("0.1.1")));
         runtime.shutdown().await.unwrap();
     }
 

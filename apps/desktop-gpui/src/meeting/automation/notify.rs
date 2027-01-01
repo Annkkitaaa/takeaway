@@ -78,9 +78,14 @@ impl Prefs<'_> {
         self.list("ignored_platforms")
     }
 
+    /// The Sounds switch. Its key is from when only the completion sound existed.
+    pub fn sounds(&self) -> bool {
+        !self.flag("notification_disabled") && self.flag("notification_completion_sound")
+    }
+
     /// The completion sound to play, if any.
     pub fn completion_sound(&self) -> Option<&'static str> {
-        if self.flag("notification_disabled") || !self.flag("notification_completion_sound") {
+        if !self.sounds() {
             return None;
         }
         let name = self
@@ -91,7 +96,7 @@ impl Prefs<'_> {
             COMPLETION_SOUNDS
                 .into_iter()
                 .find(|sound| *sound == name)
-                .unwrap_or("ready"),
+                .unwrap_or(COMPLETION_SOUNDS[0]),
         )
     }
 
@@ -497,7 +502,11 @@ mod tests {
         assert!(!prefs.bounce());
         let defaults = Prefs(None);
         assert!(defaults.allows("notification_summary_complete"));
-        assert_eq!(defaults.completion_sound(), Some("ready"));
+        assert_eq!(defaults.completion_sound(), Some("marimba"));
+        assert!(defaults.sounds());
+        let silent = snapshot(&[("notification_completion_sound", json!(false), "Device")]);
+        assert!(!Prefs(Some(&silent)).sounds());
+        assert_eq!(Prefs(Some(&silent)).completion_sound(), None);
         assert!(defaults.bounce());
         let off = snapshot(&[
             ("notification_bounce", json!(false), "Device"),

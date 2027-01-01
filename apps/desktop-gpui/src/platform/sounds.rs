@@ -1,10 +1,16 @@
-//! The completion sounds, after the `cuelume` recipes.
+//! The app's tunes: a marimba for each moment of a recording, and the completion sounds after
+//! the `cuelume` recipes.
 //! cuelume synthesizes each recipe with Web Audio; this renders the same layers, envelopes,
 //! shimmer echo and output limiter offline, then plays the buffer on the default output.
 
 use std::f32::consts::TAU;
 
-pub const COMPLETION_SOUNDS: [&str; 5] = ["ready", "success", "chime", "sparkle", "bloom"];
+/// The choices for "your notes are ready"; the first is the default.
+pub const COMPLETION_SOUNDS: [&str; 6] =
+    ["marimba", "ready", "success", "chime", "sparkle", "bloom"];
+pub const STARTED: &str = "started";
+pub const ENDED: &str = "ended";
+pub const NEEDS_YOU: &str = "needs-you";
 const COMPLETION_VOLUME: f32 = 0.7;
 const RATE: u32 = 48_000;
 const STOP_PADDING: f32 = 0.05;
@@ -83,9 +89,47 @@ fn shimmer(delay: f32, feedback: f32, wet: f32, lowpass: f32) -> Option<Shimmer>
     })
 }
 
-/// cuelume 0.2.2 `RECIPES`, for the five completion sounds.
+/// Struck wooden bars: each note is (start, frequency, strength), its overtones die first.
+fn marimba(master: f32, notes: &[(f32, f32, f32)]) -> Recipe {
+    const OVERTONES: [(f32, f32, f32); 3] = [(1., 1., 0.26), (3.98, 0.2, 0.07), (10.1, 0.05, 0.02)];
+    Recipe {
+        master,
+        layers: notes
+            .iter()
+            .flat_map(|&(offset, frequency, strength)| {
+                OVERTONES.map(|(ratio, level, fade)| {
+                    let peak = strength * level;
+                    // `fade` is a time constant; `decay` runs all the way down to silence.
+                    let decay = fade * (peak / SILENT).ln();
+                    tone(frequency * ratio, offset, 0.003, decay, peak)
+                })
+            })
+            .collect(),
+        shimmer: shimmer(0.097, 0.4, 0.12, 12_000.),
+    }
+}
+
+/// The marimba tunes, and cuelume 0.2.2 `RECIPES` for the other completion sounds.
 fn recipe(name: &str) -> Option<Recipe> {
+    // Notes in hertz.
+    const E3: f32 = 164.81;
+    const G3: f32 = 196.;
+    const B3: f32 = 246.94;
+    const D4: f32 = 293.66;
+    const G4: f32 = 392.;
     Some(match name {
+        STARTED => marimba(0.083, &[(0., G3, 0.8), (0.11, D4, 1.)]),
+        ENDED => marimba(0.092, &[(0., D4, 0.9), (0.13, G3, 1.)]),
+        "marimba" => marimba(
+            0.076,
+            &[
+                (0., G3, 0.8),
+                (0.12, D4, 0.8),
+                (0.24, B3, 0.8),
+                (0.36, G4, 1.),
+            ],
+        ),
+        NEEDS_YOU => marimba(0.081, &[(0., E3, 1.), (0.12, E3, 0.8), (0.24, E3, 1.)]),
         "chime" => Recipe {
             master: 0.5,
             layers: vec![
@@ -318,8 +362,8 @@ fn limit(samples: Vec<f32>) -> Vec<f32> {
         .collect()
 }
 
-/// Plays a completion sound at the preview volume, off the UI thread.
-pub fn play_completion(name: &'static str) {
+/// Plays a tune or completion sound at the preview volume, off the UI thread.
+pub fn play(name: &'static str) {
     if super::os::headless() {
         return;
     }
@@ -347,7 +391,10 @@ mod tests {
 
     #[test]
     fn completion_sounds_render_bounded_audio() {
-        for name in COMPLETION_SOUNDS {
+        for name in COMPLETION_SOUNDS
+            .into_iter()
+            .chain([STARTED, ENDED, NEEDS_YOU])
+        {
             let samples = render(name, COMPLETION_VOLUME).unwrap();
             assert!(samples.len() > RATE as usize / 5, "{name} is too short");
             assert!(samples.iter().all(|sample| sample.abs() <= 1.));

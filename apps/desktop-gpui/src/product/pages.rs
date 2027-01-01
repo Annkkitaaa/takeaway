@@ -892,7 +892,7 @@ impl PreferencesView {
         let enabled = !self.flag("notification_disabled");
         let sound = match self.text("notification_completion_sound_name").as_str() {
             sound @ ("ready" | "success" | "chime" | "sparkle" | "bloom") => sound.to_owned(),
-            _ => "ready".to_owned(),
+            _ => "marimba".to_owned(),
         };
         let bounce = !cfg!(target_os = "macos") || self.flag("show_app_in_dock");
         let detect = self.flag("notification_detect");
@@ -941,8 +941,8 @@ impl PreferencesView {
                             .gap_4()
                             .child(self.switch_row(
                                 "notification_completion_sound",
-                                i18n::t_resolved("Completion sound", cx),
-                                None,
+                                i18n::t_resolved("Sounds", cx),
+                                Some("Plays when a recording starts, ends or fails, and when your notes are ready."),
                                 enabled,
                                 &colors,
                                 cx,
@@ -951,7 +951,7 @@ impl PreferencesView {
                                 let preview_label = i18n::t_resolved("Preview", cx);
                                 view.child(
                                     controls::nested(&colors).child(setting_row(
-                                        i18n::t_resolved("Sound", cx),
+                                        i18n::t_resolved("When notes are ready", cx),
                                         None,
                                         true,
                                         div()
@@ -962,28 +962,16 @@ impl PreferencesView {
                                             .child(div().flex_1().min_w_0().child(
                                                 self.dropdown_select(
                                                     "notification_completion_sound_name",
-                                                    vec![
-                                                        SelectOption::localized(
-                                                            "ready",
-                                                            i18n::t_resolved("Ready", cx),
-                                                        ),
-                                                        SelectOption::localized(
-                                                            "success",
-                                                            i18n::t_resolved("Success", cx),
-                                                        ),
-                                                        SelectOption::localized(
-                                                            "chime",
-                                                            i18n::t_resolved("Chime", cx),
-                                                        ),
-                                                        SelectOption::localized(
-                                                            "sparkle",
-                                                            i18n::t_resolved("Sparkle", cx),
-                                                        ),
-                                                        SelectOption::localized(
-                                                            "bloom",
-                                                            i18n::t_resolved("Bloom", cx),
-                                                        ),
-                                                    ],
+                                                    [
+                                                        ("marimba", i18n::t_resolved("Marimba", cx)),
+                                                        ("ready", i18n::t_resolved("Ready", cx)),
+                                                        ("success", i18n::t_resolved("Success", cx)),
+                                                        ("chime", i18n::t_resolved("Chime", cx)),
+                                                        ("sparkle", i18n::t_resolved("Sparkle", cx)),
+                                                        ("bloom", i18n::t_resolved("Bloom", cx)),
+                                                    ]
+                                                    .map(|(value, label)| SelectOption::localized(value, label))
+                                                    .into(),
                                                     &sound,
                                                     i18n::t_resolved("Select sound", cx),
                                                     enabled
@@ -2905,7 +2893,7 @@ fn preview_sound(name: &str) {
         .into_iter()
         .find(|sound| *sound == name)
     {
-        crate::platform::sounds::play_completion(name);
+        crate::platform::sounds::play(name);
     }
 }
 
