@@ -27,6 +27,21 @@ pub struct Day<'a> {
     pub events: Vec<&'a TimelineEvent>,
 }
 
+/// A meeting row's Tab stop. `on_row` notes where the key is; "Start now" counts as its row.
+fn row_stop(
+    id: &SharedString,
+    index: usize,
+    on_row: &mut Option<usize>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::FocusHandle {
+    let focus = crate::ui::a11y::tab_stop(id.clone(), window, cx);
+    if focus.contains_focused(window, cx) {
+        *on_row = Some(index);
+    }
+    focus
+}
+
 /// The scroll of Home's "Coming up" card, moved to the row the Tab key is on.
 fn follow_stop(on_row: Option<usize>, window: &mut Window, cx: &mut App) -> gpui::ScrollHandle {
     let state = window.use_keyed_state("home-coming-up-follow", cx, |_, _| {
@@ -440,11 +455,7 @@ impl WorkspaceView {
                 let open = id.clone();
                 let date = (index == 0).then(|| local_time(event.start, timezone));
                 let row_id = SharedString::from(format!("home-event-{id}"));
-                let focus = crate::ui::a11y::tab_stop(row_id.clone(), window, cx);
-                // Its "Start now" counts as the row too.
-                if focus.contains_focused(window, cx) {
-                    on_row = Some(rows.len());
-                }
+                let focus = row_stop(&row_id, rows.len(), &mut on_row, window, cx);
                 rows.push(
                     div()
                         .id(row_id.clone())
