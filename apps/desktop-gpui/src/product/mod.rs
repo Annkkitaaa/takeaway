@@ -467,7 +467,8 @@ impl ProductPane {
                                 style.text_color(colors.foreground)
                             }),
                     ),
-            );
+            )
+            .child(crate::zoom::drag_space());
         // 12 pt from both sidebar edges, with the window's 4 pt and the sidebar's 4 pt.
         let search = div().px_2().pb_2().flex_shrink_0().child(
             div()
@@ -806,6 +807,9 @@ impl Render for ProductPane {
                     .bg(if dark { colors.accent } else { colors.card })
                     .border_l_1()
                     .border_color(colors.border)
+                    .relative()
+                    .pt(crate::zoom::below_window_buttons(cx))
+                    .child(crate::zoom::drag_band(cx))
                     .child(
                         div()
                             .id("product-content")

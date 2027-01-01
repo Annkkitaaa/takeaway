@@ -218,8 +218,14 @@ impl Render for WorkspaceView {
                     .when(self.route_content.is_none(), |view| match &route {
                         Route::Session(_) => {
                             let expanded = self.sidebar.expanded;
+                            // The note's own side padding is part of the room the window
+                            // buttons need, and beside a chat panel they are over the panel.
+                            let padding = px(if expanded { 16. } else { 24. });
+                            let end = crate::zoom::window_buttons_gutter(cx)
+                                .filter(|_| chat_width == 0.)
+                                .map_or(px(8.), |gutter| gutter - padding);
                             self.note
-                                .update(cx, |note, _| note.set_sidebar_expanded(expanded));
+                                .update(cx, |note, _| note.set_header_room(expanded, end));
                             view.child(note_page(&self.chat, self.note.clone(), window, cx))
                         }
                         Route::Calendar => view.child(self.calendar.clone()),
