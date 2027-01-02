@@ -1,3 +1,4 @@
+mod edits;
 mod view;
 
 use std::collections::BTreeMap;
@@ -588,12 +589,7 @@ impl ProviderView {
             .map(|input| {
                 cx.subscribe(input, |this, input, event, cx| match event {
                     InputEvent::Changed => {
-                        if input == this.model {
-                            this.dirty_choice = true;
-                            this.manual_model = true;
-                        } else {
-                            this.dirty_card = true;
-                        }
+                        this.note_edit(input == this.model, cx);
                         this.generation = this.generation.wrapping_add(1);
                         cx.notify();
                     }
@@ -683,19 +679,6 @@ impl ProviderView {
             return;
         }
         self.save_queued(cx);
-    }
-
-    fn has_unsaved_card_edits(&self, cx: &gpui::App) -> bool {
-        self.dirty_card
-            || self.base.read(cx).buffer.text
-                != self
-                    .expanded
-                    .map(|id| self.stored_base(id))
-                    .unwrap_or_default()
-            || !self.secret.read(cx).buffer.text.is_empty()
-            || [&self.base, &self.secret]
-                .into_iter()
-                .any(|input| input.read(cx).buffer.marked.is_some())
     }
 
     pub fn has_unsaved(&self, cx: &gpui::App) -> bool {
@@ -876,13 +859,7 @@ impl ProviderView {
             .and_then(|value| value["base_url"].as_str())
             .filter(|base| !base.is_empty())
             .map(str::to_owned)
-            .or_else(|| {
-                catalog(self.kind)
-                    .iter()
-                    .find(|info| info.id == provider)
-                    .map(|info| info.base_url.to_owned())
-            })
-            .unwrap_or_default()
+            .unwrap_or_else(|| self.catalog_base(provider))
     }
 
     fn configured(&self, provider: &str) -> bool {
