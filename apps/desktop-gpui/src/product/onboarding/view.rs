@@ -81,6 +81,7 @@ pub struct OnboardingView {
     services: Arc<dyn ProductServices>,
     runtime: RuntimeHandle,
     steps: &'static [Step],
+    macos: bool,
     current: Step,
     permissions_continued: bool,
     state: State,
@@ -125,6 +126,7 @@ impl OnboardingView {
             services,
             runtime,
             steps,
+            macos: cfg!(target_os = "macos"),
             current: steps[0],
             permissions_continued: false,
             state: State::default(),
@@ -259,10 +261,24 @@ impl OnboardingView {
         );
     }
 
+    /// Whether the calendar step has a button to show on this system.
+    fn calendar_to_connect(&self, macos: bool) -> bool {
+        // Apple Calendar is the Mac's own. The others need an account that offers them.
+        macos || (self.state.signed_in && (!self.state.google_off || self.state.outlook_offered))
+    }
+
     fn step_next(&mut self, cx: &mut Context<Self>) {
-        if let Some(step) = next(self.steps, self.current) {
-            self.go_to(step, cx);
+        let Some(mut step) = next(self.steps, self.current) else {
+            return;
+        };
+        if step == Step::Calendar
+            && !self.calendar_to_connect(self.macos)
+            && let Some(after) = next(self.steps, step)
+        {
+            self.state.skipped_calendar = true;
+            step = after;
         }
+        self.go_to(step, cx);
     }
 
     fn advance(&mut self, cx: &mut Context<Self>) {
@@ -1286,6 +1302,34 @@ mod continue_tests {
             assert_eq!(current(&view, cx), Step::Calendar, "{phase:?}");
             futures::executor::block_on(runtime.shutdown()).unwrap();
         }
+    }
+
+    #[gpui::test]
+    fn a_calendar_step_with_nothing_to_connect_is_passed_over(cx: &mut gpui::TestAppContext) {
+        let (view, cx, _directory, _runtime) = open_view(cx);
+        view.update(cx, |view, cx| {
+            // Windows, signed out: no Apple Calendar, and no account to offer another.
+            view.macos = false;
+            view.steps = steps(false);
+            let at = view
+                .steps
+                .iter()
+                .position(|step| *step == Step::Calendar)
+                .unwrap();
+            let (before, after) = (view.steps[at - 1], view.steps[at + 1]);
+            view.go_to(before, cx);
+            view.step_next(cx);
+            assert_eq!(view.current, after);
+            assert!(view.state.skipped_calendar);
+            // The Mac always has Apple Calendar to offer, and an account offers Google.
+            assert!(view.calendar_to_connect(true));
+            view.state.signed_in = true;
+            assert!(view.calendar_to_connect(false));
+            view.state.google_off = true;
+            assert!(!view.calendar_to_connect(false));
+            view.state.outlook_offered = true;
+            assert!(view.calendar_to_connect(false));
+        });
     }
 
     #[gpui::test]
