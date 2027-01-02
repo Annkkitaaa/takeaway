@@ -9,9 +9,41 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnyWindowHandle, App, ClickEvent, Context, FocusHandle, Global, MouseButton, Role,
-    SharedString, StatefulInteractiveElement, Toggled, Window, accesskit,
+    AnyWindowHandle, App, ClickEvent, Context, ElementId, FocusHandle, Global, Hsla,
+    InteractiveElement, MouseButton, ParentElement, Role, SharedString, StatefulInteractiveElement,
+    Styled, Toggled, Window, accesskit, div,
 };
+
+use crate::ui::theme::{Theme, theme};
+
+/// What sits behind a control's words while the Tab key is on it. Its colour is picked here and
+/// nowhere else: a wash of the text colour, three times as strong on an Ink button.
+pub fn keyboard_fill(colors: &Theme, on_ink: bool) -> Hsla {
+    let night = colors.background.l < 0.5;
+    let wash = if night { 0.12 } else { 0.10 };
+    colors
+        .foreground
+        .opacity(if on_ink { 3. * wash } else { wash })
+}
+
+/// Whether the fill is on a control: it has focus and the keyboard put it there.
+pub fn keyboard_fill_shows(focus: &FocusHandle, window: &Window) -> bool {
+    focus.is_focused(window) && window.last_input_was_keyboard()
+}
+
+/// The colour for small grey or green words a fill can lie behind: they are too faint on it, so
+/// they take the text colour while it is on.
+pub fn words_on_fill(words: Hsla, filled: bool, colors: &Theme) -> Hsla {
+    if filled { colors.foreground } else { words }
+}
+
+/// The Tab stop kept for `id` between frames.
+pub fn tab_stop(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> FocusHandle {
+    window
+        .use_keyed_state(id.into(), cx, |_, cx| cx.focus_handle().tab_stop(true))
+        .read(cx)
+        .clone()
+}
 
 #[derive(Default)]
 struct BlockedWindows {
@@ -187,6 +219,52 @@ pub trait Accessible: StatefulInteractiveElement {
                 node.set_live(live);
                 apply_a11y_language(node, locale);
             })
+    }
+
+    /// Makes a button or row with an `on_click` a Tab stop with the soft fill. Return and Space
+    /// then press it (GPUI does that). Call it before adding children, so the fill lies behind
+    /// them. `on_ink` is for a filled Ink button.
+    fn keyboard_stop(
+        self,
+        id: impl Into<ElementId>,
+        on_ink: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self
+    where
+        Self: Styled + ParentElement,
+    {
+        let id = id.into();
+        let focus = tab_stop(id.clone(), window, cx);
+        self.track_focus(&focus)
+            .keyboard_filled(id, &focus, on_ink, window)
+    }
+
+    /// The soft fill alone, for a control that already has its focus handle. Call it before
+    /// adding children. A click never shows it.
+    fn keyboard_filled(
+        mut self,
+        id: impl Into<ElementId>,
+        focus: &FocusHandle,
+        on_ink: bool,
+        window: &Window,
+    ) -> Self
+    where
+        Self: Styled + ParentElement,
+    {
+        if !keyboard_fill_shows(focus, window) {
+            return self;
+        }
+        let id = id.into();
+        let mut fill = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .bg(keyboard_fill(&theme(window), on_ink))
+            .debug_selector(move || format!("keyboard-fill:{id}"));
+        fill.style().corner_radii = self.style().corner_radii.clone();
+        self.relative().child(fill)
     }
 
     /// The screen reader's press for a control that acts on mouse down: GPUI only wires
@@ -632,5 +710,21 @@ mod tests {
 
         press_and_release(cx, "space");
         assert_eq!(view.read_with(cx, |view, _| view.activations), 2);
+    }
+}
+
+#[cfg(test)]
+mod words_on_fill_tests {
+    use super::words_on_fill;
+    use crate::ui::theme::Theme;
+
+    #[test]
+    fn grey_and_green_words_turn_dark_only_under_the_fill() {
+        for colors in [Theme::light(), Theme::dark()] {
+            for words in [colors.muted_foreground, colors.success] {
+                assert_eq!(words_on_fill(words, true, &colors), colors.foreground);
+                assert_eq!(words_on_fill(words, false, &colors), words);
+            }
+        }
     }
 }
