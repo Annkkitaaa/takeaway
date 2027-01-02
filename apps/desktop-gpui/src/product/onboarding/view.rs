@@ -45,6 +45,7 @@ pub struct State {
     pub pending: Option<Permission>,
     pub signed_in: bool,
     pub skipped_login: bool,
+    pub skipped_calendar: bool,
     pub signing_in: bool,
     pub trial: Option<TrialPhase>,
     pub enabled_calendars: usize,
@@ -330,6 +331,9 @@ impl OnboardingView {
         }
         if self.current == Step::Login && !self.state.signed_in {
             self.state.skipped_login = true;
+        }
+        if self.current == Step::Calendar {
+            self.state.skipped_calendar = true;
         }
         self.step_next(cx);
     }
@@ -1282,6 +1286,28 @@ mod continue_tests {
             assert_eq!(current(&view, cx), Step::Calendar, "{phase:?}");
             futures::executor::block_on(runtime.shutdown()).unwrap();
         }
+    }
+
+    #[gpui::test]
+    fn a_skipped_calendar_step_says_so(cx: &mut gpui::TestAppContext) {
+        let (view, cx, _directory, runtime) = open_view(cx);
+        // A calendar read still on its way would put the count below back to none.
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+        cx.run_until_parked();
+        view.update(cx, |view, cx| {
+            view.go_to(Step::Calendar, cx);
+            view.skip(cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("onboarding-skipped-Calendar").is_some());
+        assert!(cx.debug_bounds("onboarding-tick-Calendar").is_none());
+        view.update(cx, |view, cx| {
+            view.state.enabled_calendars = 1;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("onboarding-skipped-Calendar").is_none());
+        assert!(cx.debug_bounds("onboarding-tick-Calendar").is_some());
     }
 
     #[gpui::test]
