@@ -1,4 +1,5 @@
 mod edits;
+mod saved_key;
 mod view;
 
 use std::collections::BTreeMap;
@@ -544,6 +545,8 @@ pub struct ProviderView {
     /// Unsaved edits to the model choice and to the expanded card, which save separately.
     dirty_choice: bool,
     dirty_card: bool,
+    /// Whether the open card already has a key, so its empty box can say so.
+    key_saved: bool,
     fetched_models: std::collections::HashMap<(ProviderKind, String), FetchedModels>,
     discovery_seq: u64,
     secret_revisions: std::collections::HashMap<(ProviderKind, String), u64>,
@@ -610,9 +613,7 @@ impl ProviderView {
             let base_ph = crate::i18n::t("Base URL", cx);
             this.base
                 .update(cx, |input, _| input.set_placeholder(base_ph));
-            let secret_ph = crate::i18n::t("Enter your API key", cx);
-            this.secret
-                .update(cx, |input, _| input.set_placeholder(secret_ph));
+            this.set_key_saved(this.key_saved, cx);
             cx.notify();
         }));
         let mut view = Self {
@@ -644,6 +645,7 @@ impl ProviderView {
             secret,
             dirty_choice: false,
             dirty_card: false,
+            key_saved: false,
             fetched_models: std::collections::HashMap::new(),
             discovery_seq: 0,
             secret_revisions: std::collections::HashMap::new(),
@@ -792,6 +794,7 @@ impl ProviderView {
                             this.dirty_choice || this.model.read(cx).buffer.marked.is_some();
                         this.snapshot = Some(snapshot);
                         this.load_failed = false;
+                        this.check_saved_key(cx);
                         match restore {
                             ReloadRestore::None => {}
                             ReloadRestore::All => {
@@ -892,6 +895,7 @@ impl ProviderView {
         self.secret
             .update(cx, |input, cx| input.set_text(String::new(), cx));
         self.dirty_card = false;
+        self.check_saved_key(cx);
     }
 
     fn is_local_model_installed(&self, model_id: &str) -> bool {

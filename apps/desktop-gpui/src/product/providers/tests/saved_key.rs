@@ -1,4 +1,7 @@
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
 use super::*;
+use crate::product::providers::saved_key::KeyLookup;
 
 /// A note that gave up on a refused key tries the new one.
 #[gpui::test]
@@ -115,6 +118,59 @@ fn clearing_a_typed_model_leaves_nothing_unsaved(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |view, cx| view.has_unsaved(cx)));
     type_model("", cx);
     assert!(!view.read_with(cx, |view, cx| view.has_unsaved(cx)));
+    fixture.shutdown();
+}
+
+#[gpui::test]
+fn the_box_says_a_key_is_saved_without_showing_or_reading_it_aloud(cx: &mut TestAppContext) {
+    const SAVED: &str = "Key saved. Enter a new one to replace it.";
+    let fixture = fixture(cx);
+    let view = fixture.view.clone();
+    // The box asks only whether a key is there. The key itself is never read for that.
+    let saved = Arc::new(AtomicBool::new(false));
+    let reads = Arc::new(AtomicUsize::new(0));
+    let (there, read_count) = (saved.clone(), reads.clone());
+    view.update(cx, |view, cx| {
+        cx.set_global(KeyLookup(Arc::new(move |_, provider| {
+            provider == "deepgram" && there.load(Ordering::SeqCst)
+        })));
+        let read = view.services.secret.clone();
+        view.services.secret = Arc::new(move |kind, provider| {
+            read_count.fetch_add(1, Ordering::SeqCst);
+            read(kind, provider)
+        });
+        view.expanded = Some("deepgram");
+        view.restore_card(cx);
+    });
+    let hint = |cx: &mut TestAppContext| {
+        view.read_with(cx, |view, cx| {
+            let input = view.secret.read(cx);
+            assert_eq!(input.buffer.text, "", "the key stays out of the box");
+            input.placeholder.to_string()
+        })
+    };
+    fixture.settle(cx);
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+    assert_eq!(hint(cx), "Enter your API key");
+    saved.store(true, Ordering::SeqCst);
+    view.update(cx, |view, cx| {
+        view.secret
+            .update(cx, |input, cx| input.set_text("made-up-key".into(), cx));
+        view.save_provider(cx);
+    });
+    fixture.settle(cx);
+    for _ in 0..200 {
+        cx.run_until_parked();
+        if hint(cx) == SAVED {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(hint(cx), SAVED);
+    // Another card with no key says what it always said.
+    view.update(cx, |view, cx| view.toggle_card("openai", cx));
+    cx.run_until_parked();
+    assert_eq!(hint(cx), "Enter your API key");
     fixture.shutdown();
 }
 
